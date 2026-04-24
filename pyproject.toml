@@ -1,0 +1,21 @@
+[project]
+name = "miniclaw"
+version = "0.1.0"
+description = "Mini Open-Claw: a small, provider-agnostic ReAct agent harness."
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+anthropic = ["anthropic>=0.39"]
+openai    = ["openai>=1.40"]
+ollama    = ["openai>=1.40"]  # Ollama speaks the OpenAI-compatible API
+all       = ["anthropic>=0.39", "openai>=1.40"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["miniclaw*"]

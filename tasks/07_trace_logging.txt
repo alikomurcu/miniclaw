@@ -1,0 +1,24 @@
+Task 07 — Structured trace logging
+
+Goal:
+  Every run emits a machine-readable trace that evals and humans can both
+  consume.
+
+Scope:
+  - miniclaw/trace.py:
+      * TraceWriter(path) writing JSONL, one record per step
+      * Record fields: step, ts, thought, tool, tool_input, observation,
+        tokens_in, tokens_out, permission_decision, final_answer
+  - Engine emits records inline with the Reason/Act/Observe prints.
+  - traces/<run_id>.jsonl — run_id = ISO timestamp + short hash.
+
+Deliverables:
+  - miniclaw/trace.py
+  - Engine writes a trace per run
+  - traces/ added to .gitignore (except a sample trace for the README)
+
+Acceptance:
+  - Running main.py produces a valid JSONL trace; each line parses and
+    contains all required fields.
+
+Depends on: 01.

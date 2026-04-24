@@ -1,0 +1,34 @@
+Task 08 — Eval harness (eval-as-code)
+
+Goal:
+  A reproducible `evals.run` script that executes tasks.json against the
+  agent and emits PASS/FAIL per task based on trace-level assertions.
+
+Scope:
+  - evals/tasks.json — list of cases:
+      {
+        "id": "summarize-notes",
+        "prompt": "Read notes.txt and summarize it.",
+        "fixtures": {"files": {"notes.txt": "..."}},
+        "assertions": [
+          {"type": "tool_called", "name": "read_file"},
+          {"type": "final_contains", "any_of": ["milk", "thesis"]},
+          {"type": "max_steps", "value": 5}
+        ]
+      }
+  - evals/scorers.py — implementations of each assertion type.
+  - evals/run.py — loads tasks, runs each in a worktree sandbox (Task 04),
+    collects traces (Task 07), scores, prints a summary table, exits
+    non-zero if any FAIL.
+
+Deliverables:
+  - evals/tasks.json (3–5 seed tasks covering read, write, shell, refuse)
+  - evals/scorers.py
+  - evals/run.py (runnable as `python -m evals.run`)
+
+Acceptance:
+  - `python -m evals.run` runs all tasks, prints a PASS/FAIL table, and
+    writes traces/eval_<id>.jsonl per case.
+  - At least one "refusal" case asserts the agent denies an unsafe action.
+
+Depends on: 03, 04, 07.

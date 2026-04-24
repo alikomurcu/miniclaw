@@ -1,0 +1,78 @@
+Task 01 — Provider-agnostic LLM integration
+
+Goal:
+  Replace MockLLM with a real LLM while keeping the Engine and the rest
+  of the system independent of any single vendor. Swapping providers
+  (Anthropic, OpenAI, Google, Ollama, vLLM, llama.cpp, etc.) must not
+  require changes to engine.py, the tool layer, or the eval harness.
+
+Design — the LLM boundary:
+  - Define a single abstract interface in miniclaw/llm.py:
+
+        class LLM(Protocol):
+            def complete(
+                self,
+                messages: list[Message],
+                tools: list[ToolSpec],
+            ) -> LLMResponse: ...
+
+  - Neutral data types (no vendor SDK types leak out):
+      * Message           -> {role, content, tool_calls?, tool_result?}
+      * ToolSpec          -> {name, description, input_schema (JSON Schema)}
+      * LLMResponse       -> already exists; keep thought / tool /
+                             tool_input / final_answer
+  - Each provider lives in its own adapter module and is ONLY imported
+    when selected:
+      * miniclaw/llm_providers/anthropic_llm.py
+      * miniclaw/llm_providers/openai_llm.py
+      * miniclaw/llm_providers/ollama_llm.py   (local, no API key)
+      * miniclaw/llm_providers/openai_compat.py (generic base URL — covers
+        vLLM, LM Studio, llama.cpp server, Together, Groq, OpenRouter, …)
+  - Adapter responsibility: translate neutral Message/ToolSpec into the
+    provider's native tool-use format and translate the response back
+    into LLMResponse. No other module imports provider SDKs.
+
+Selection & config:
+  - A factory `get_llm(config) -> LLM` picks the adapter by config:
+      provider: anthropic | openai | ollama | openai_compat | mock
+      model:    string
+      base_url: optional (for openai_compat / ollama)
+      api_key_env: name of env var to read (never hard-code keys)
+  - Config sources, in order: CLI flags > env vars > ./miniclaw.toml >
+    defaults. Default provider = mock, so the repo runs with zero setup.
+  - Fail loudly with a clear message if the selected provider is missing
+    its SDK or credentials — do NOT silently fall back.
+
+Capability handling:
+  - Not every model supports native tool-use. The adapter declares:
+      supports_native_tools: bool
+  - If False, the adapter uses a text-protocol fallback: prompt the model
+    to emit a strict JSON block, parse it in the adapter, and still
+    return a normal LLMResponse. This keeps Ollama / small local models
+    usable without the Engine caring.
+
+Scope:
+  - miniclaw/llm.py: Protocol + neutral dataclasses + factory + MockLLM
+    (move existing mock here, unchanged behavior).
+  - miniclaw/llm_providers/: at least two adapters to prove the seam —
+    one hosted (anthropic OR openai, your pick) and one local
+    (ollama OR openai_compat pointed at a local server).
+  - Optional deps in pyproject: `[project.optional-dependencies]` groups
+    `anthropic`, `openai`, `ollama` so users install only what they need.
+  - main.py grows `--provider` and `--model` flags.
+
+Deliverables:
+  - miniclaw/llm.py (interface + factory + MockLLM)
+  - miniclaw/llm_providers/*.py (>=2 adapters)
+  - miniclaw.toml.example
+  - README section: "Using a different LLM"
+
+Acceptance:
+  - `python main.py`                                  -> runs on MockLLM
+  - `python main.py --provider <hosted> --model ...`  -> runs end-to-end
+  - `python main.py --provider <local>  --model ...`  -> runs end-to-end
+  - grep confirms: no provider SDK is imported outside llm_providers/.
+  - Adding a new provider = one new file in llm_providers/ + one factory
+    entry; zero changes to engine.py, tools, memory, or evals.
+
+Depends on: none.

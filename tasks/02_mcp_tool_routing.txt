@@ -1,0 +1,32 @@
+Task 02 — MCP tool routing with SKILL.md discovery
+
+Goal:
+  Replace the in-process ToolRegistry with an MCP-based router, so tools
+  are discoverable capabilities rather than hard-coded Python functions.
+
+Scope:
+  - Define SKILL.md format: YAML frontmatter (name, description, input_schema,
+    command/handler) + markdown body (model-facing instructions).
+  - Implement miniclaw/tools/mcp_router.py:
+      * start/connect to one or more MCP servers (local stdio)
+      * list tools -> convert to the neutral ToolSpec from Task 01
+        (each LLM adapter handles its own vendor translation)
+      * dispatch tool calls -> return observations
+  - Implement miniclaw/tools/registry.py as a thin adapter over MCPRouter
+    so Engine sees the same .call(name, input) interface.
+  - Ship two real skills under .claude/skills/:
+      * read_file/SKILL.md      (filesystem read, path-scoped)
+      * run_shell/SKILL.md      (shell exec, gated by Task 03)
+
+Deliverables:
+  - miniclaw/tools/mcp_router.py
+  - .claude/skills/read_file/SKILL.md
+  - .claude/skills/run_shell/SKILL.md
+  - Updated registry.py
+
+Acceptance:
+  - Engine runs a task using a tool loaded from SKILL.md, with no Python
+    code change in engine.py.
+  - Adding a new skill = dropping a new SKILL.md file, no code edit.
+
+Depends on: 01.

@@ -1,0 +1,22 @@
+# Copy to miniclaw.toml and edit. CLI flags override these values.
+
+[llm]
+# provider: mock | anthropic | openai | openai_compat | ollama
+provider = "mock"
+
+# model id; provider-specific
+# model = "claude-opus-4-7"
+# model = "gpt-4o-mini"
+# model = "llama3.1"
+
+# Override endpoint for openai_compat / ollama / local servers:
+# base_url = "http://localhost:11434/v1"
+
+# Env var name holding the API key (never put the key itself in this file).
+# api_key_env = "ANTHROPIC_API_KEY"
+
+temperature = 0.0
+max_tokens = 1024
+
+# For models without native tool-calling — JSON text protocol fallback.
+# json_fallback = false

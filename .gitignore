@@ -1,1 +1,16 @@
-__pycache__
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Local runtime config (personal provider/model choice; secrets stay in env vars)
+miniclaw.toml
+
+# Agent runtime artifacts (Task 07 will write traces here)
+traces/
+
+# OS
+.DS_Store

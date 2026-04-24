@@ -1,0 +1,26 @@
+Task 05 — Short-term memory with compaction
+
+Goal:
+  Prevent "lost in the middle" degradation on long runs by compacting the
+  message history when it exceeds a token budget.
+
+Scope:
+  - miniclaw/memory/short_term.py:
+      * ContextWindow class holding the messages list
+      * token_estimate() — cheap heuristic (chars/4) is fine for PoC
+      * compact(llm) -> replaces older turns with an LLM-written summary,
+        preserving: (a) original user task, (b) last N turns verbatim,
+        (c) summary of everything in between
+  - Engine calls window.maybe_compact() before each LLM step when
+    tokens > threshold (default 8k for PoC).
+
+Deliverables:
+  - miniclaw/memory/short_term.py
+  - Engine uses ContextWindow instead of a raw list
+
+Acceptance:
+  - A deliberately long synthetic run (many tool observations) triggers
+    compaction; final_answer quality is not worse than the uncompacted
+    baseline on the eval suite.
+
+Depends on: 01.

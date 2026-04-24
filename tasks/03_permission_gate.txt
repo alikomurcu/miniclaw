@@ -1,0 +1,26 @@
+Task 03 — Ask-always permission gate
+
+Goal:
+  No shell command or file write executes without explicit human approval.
+
+Scope:
+  - miniclaw/permissions.py:
+      * PermissionGate.request(tool_name, tool_input) -> Decision
+      * Decisions: ALLOW_ONCE, ALLOW_SESSION, DENY
+      * Render tool name + full input payload to stdout, block on stdin
+  - Classify tools as read_only vs side_effect (metadata in SKILL.md).
+    Read-only tools may be auto-allowed in a future config; for the PoC,
+    gate *every* call.
+  - Engine wires the gate between Reason and Act. On DENY, feed a
+    synthetic observation back to the LLM: "denied by user".
+
+Deliverables:
+  - miniclaw/permissions.py
+  - engine.py updated to call the gate
+  - SKILL.md schema extended with `side_effect: bool`
+
+Acceptance:
+  - Running a task that would call run_shell prompts the user; typing "n"
+    produces a denied-observation and the model adapts.
+
+Depends on: 02.

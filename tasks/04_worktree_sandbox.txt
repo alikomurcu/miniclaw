@@ -1,0 +1,26 @@
+Task 04 — Git worktree sandbox
+
+Goal:
+  All file-mutating work happens inside a throwaway git worktree so any
+  run is reversible with `git worktree remove`.
+
+Scope:
+  - miniclaw/sandbox/worktree.py:
+      * create(base_repo, branch_name) -> path
+      * remove(path, force=False)
+      * context manager: `with Worktree(...) as wt: ...`
+  - Engine accepts an optional `cwd` -> all tool calls resolve paths
+    relative to it. Shell skill runs with cwd=worktree path.
+  - main.py grows a --sandbox flag that spins up a worktree for the run
+    and tears it down on exit (preserve on --keep).
+
+Deliverables:
+  - miniclaw/sandbox/worktree.py
+  - Updated engine.py + tools to honor cwd
+  - Small test repo fixture under tests/fixtures/ for manual verification
+
+Acceptance:
+  - A run that creates/edits files leaves no trace in the primary working
+    tree; the worktree branch shows the changes and can be diffed.
+
+Depends on: 02.

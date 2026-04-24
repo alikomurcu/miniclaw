@@ -1,0 +1,26 @@
+Task 06 — Long-term memory via AGENTS.md
+
+Goal:
+  Human-readable, persistent notes the agent reads at session start and
+  updates at session end.
+
+Scope:
+  - miniclaw/memory/long_term.py:
+      * load(path="AGENTS.md") -> str (injected into system prompt)
+      * append(note: str) / rewrite(sections: dict)
+  - Convention: sections keyed by H2 headings (## Project, ## Preferences,
+    ## Open Questions). Writes preserve unknown sections.
+  - Engine injects AGENTS.md content into the system prompt on run().
+  - Add a minimal `remember` tool (SKILL.md) the model can call to append
+    a note — still goes through the permission gate.
+
+Deliverables:
+  - miniclaw/memory/long_term.py
+  - AGENTS.md seed file at repo root
+  - .claude/skills/remember/SKILL.md
+
+Acceptance:
+  - A multi-session scripted eval: session 1 tells the agent "my name is X";
+    session 2 asks "what's my name"; agent answers correctly via AGENTS.md.
+
+Depends on: 02, 03.
