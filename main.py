@@ -16,7 +16,6 @@ from pathlib import Path
 
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
-from miniclaw.permissions import PermissionGate
 
 try:
     import tomllib  # Python 3.11+
@@ -89,9 +88,8 @@ def main() -> int:
         print(f"[miniclaw] failed to init LLM: {e}", file=sys.stderr)
         return 2
 
-    gate = PermissionGate(auto_yes=args.yes)
-    engine = Engine(llm=llm, gate=gate)
-    result = engine.run(args.task)
+    engine = Engine(llm=llm)
+    result = engine.run(args.task, auto_yes=args.yes)
     print("\n=== RESULT ===")
     print(result.final_answer)
     print(f"({len(result.trace)} steps)")

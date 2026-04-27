@@ -5,13 +5,17 @@ description = "Mini Open-Claw: a small, provider-agnostic ReAct agent harness."
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",
+    "langgraph>=0.1.0",
+    "langchain-core>=0.2.0",
+    "ddgs>=9.14.0",
 ]
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=0.39"]
-openai    = ["openai>=1.40"]
-ollama    = ["openai>=1.40"]  # Ollama speaks the OpenAI-compatible API
-all       = ["anthropic>=0.39", "openai>=1.40"]
+anthropic = ["langchain-anthropic>=0.1.0"]
+openai    = ["langchain-openai>=0.1.0"]
+google    = ["langchain-google-vertexai>=1.0.0"]
+ollama    = ["langchain-ollama>=0.1.0"]
+all       = ["langchain-anthropic>=0.1.0", "langchain-openai>=0.1.0", "langchain-google-vertexai>=1.0.0", "langchain-ollama>=0.1.0"]
 
 [build-system]
 requires = ["setuptools>=68"]

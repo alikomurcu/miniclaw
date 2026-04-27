@@ -1,151 +1,111 @@
-"""Provider-agnostic LLM boundary.
+"""LangChain LLM Boundary.
 
-Everything in this module is neutral — no vendor SDK is imported here.
-Concrete adapters live in `miniclaw.llm_providers.*` and are loaded
-lazily by `get_llm(...)` so users only need the SDKs they actually use.
+Provides a factory to instantiate LangChain BaseChatModels.
 """
 
-from __future__ import annotations
+import os
+from dataclasses import dataclass
+from typing import Any
 
-import uuid
-from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
-
-
-Role = Literal["system", "user", "assistant", "tool"]
-
-
-@dataclass
-class ToolCall:
-    """A tool invocation requested by the model."""
-    id: str
-    name: str
-    arguments: dict[str, Any]
-
-
-@dataclass
-class Message:
-    """Neutral chat message. Adapters translate this to their vendor format."""
-    role: Role
-    content: str = ""
-    tool_calls: list[ToolCall] = field(default_factory=list)
-    tool_call_id: str | None = None  # only for role="tool"
-
-
-@dataclass
-class ToolSpec:
-    """Neutral tool schema. `input_schema` is a JSON Schema dict."""
-    name: str
-    description: str
-    input_schema: dict[str, Any]
-
-
-@dataclass
-class LLMResponse:
-    """One step of model output: either a tool call or a final answer."""
-    thought: str
-    tool_call_id: str | None = None
-    tool: str | None = None
-    tool_input: dict[str, Any] | None = None
-    final_answer: str | None = None
-
-    @property
-    def is_final(self) -> bool:
-        return self.final_answer is not None
-
-
-class LLM(Protocol):
-    """The only interface the Engine knows about."""
-
-    def complete(
-        self,
-        messages: list[Message],
-        tools: list[ToolSpec],
-    ) -> LLMResponse: ...
-
-
-# ---------------------------------------------------------------------------
-# MockLLM — scripted, no network, no SDK. Default provider.
-# ---------------------------------------------------------------------------
-
-
-class MockLLM:
-    """Scripted LLM for development and the default demo run."""
-
-    def __init__(self, script: list[LLMResponse] | None = None) -> None:
-        self._script: list[LLMResponse] = script or [
-            LLMResponse(
-                thought=(
-                    "User wants notes.txt summarized. First I need to read "
-                    "the file."
-                ),
-                tool_call_id=f"mock_{uuid.uuid4().hex[:8]}",
-                tool="read_file",
-                tool_input={"path": "notes.txt"},
-            ),
-            LLMResponse(
-                thought="I have the contents. I can produce a summary now.",
-                final_answer=(
-                    "notes.txt contains a TODO list with 3 items: "
-                    "buy milk, write thesis, call mom."
-                ),
-            ),
-        ]
-        self._step = 0
-
-    def complete(
-        self,
-        messages: list[Message],
-        tools: list[ToolSpec],
-    ) -> LLMResponse:
-        if self._step >= len(self._script):
-            return LLMResponse(
-                thought="Script exhausted.",
-                final_answer="(mock: no more scripted steps)",
-            )
-        resp = self._script[self._step]
-        self._step += 1
-        return resp
-
-
-# ---------------------------------------------------------------------------
-# Factory
-# ---------------------------------------------------------------------------
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, ToolCall
 
 
 @dataclass
 class LLMConfig:
     provider: str = "mock"
     model: str | None = None
-    base_url: str | None = None      # for openai_compat / ollama
-    api_key_env: str | None = None   # env var name, never the key itself
+    base_url: str | None = None
+    api_key_env: str | None = None
     temperature: float = 0.0
     max_tokens: int = 1024
-    # If set and the provider supports it, use text/JSON fallback instead
-    # of native tool-use (for models that don't have tool-calling).
     json_fallback: bool = False
 
 
-def get_llm(config: LLMConfig) -> LLM:
-    """Return an LLM instance for the requested provider.
+class MockLLM(BaseChatModel):
+    """A minimal mock chat model that scripts specific responses for the demo."""
 
-    Adapters are imported lazily so missing SDKs only error for the
-    providers the user actually selects.
-    """
+    @property
+    def _llm_type(self) -> str:
+        return "mock"
+
+    def _generate(self, messages: list[BaseMessage], stop: list[str] | None = None, run_manager=None, **kwargs: Any):
+        from langchain_core.outputs import ChatResult, ChatGeneration
+        
+        has_tool_message = any(m.type == "tool" for m in messages)
+        
+        if not has_tool_message:
+            ai_message = AIMessage(
+                content="User wants notes.txt summarized. First I need to read the file.",
+                tool_calls=[ToolCall(
+                    name="read_file",
+                    args={"path": "notes.txt"},
+                    id="call_mock123"
+                )]
+            )
+        else:
+            ai_message = AIMessage(
+                content="notes.txt contains a TODO list with 3 items: buy milk, write thesis, call mom."
+            )
+            
+        return ChatResult(generations=[ChatGeneration(message=ai_message)])
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+
+def get_llm(config: LLMConfig) -> BaseChatModel:
     p = config.provider.lower()
+    api_key = os.environ.get(config.api_key_env) if config.api_key_env else None
 
     if p == "mock":
         return MockLLM()
 
     if p == "anthropic":
-        from .llm_providers.anthropic_llm import AnthropicLLM
-        return AnthropicLLM(config)
+        try:
+            from langchain_anthropic import ChatAnthropic
+        except ImportError:
+            raise ImportError("Please install langchain-anthropic to use the anthropic provider.")
+        return ChatAnthropic(
+            model_name=config.model or "claude-3-haiku-20240307",
+            temperature=config.temperature,
+            max_tokens=config.max_tokens,
+            api_key=api_key,
+        )
 
-    if p in ("openai", "openai_compat", "ollama", "openrouter"):
-        from .llm_providers.openai_compat import OpenAICompatLLM
-        return OpenAICompatLLM(config)
+    if p == "google":
+        try:
+            from langchain_google_vertexai import ChatVertexAI
+        except ImportError:
+            raise ImportError("Please install langchain-google-vertexai to use the google provider.")
+        return ChatVertexAI(
+            model_name=config.model or "gemini-3.1-pro",
+            temperature=config.temperature,
+            max_output_tokens=config.max_tokens,
+        )
 
-    raise ValueError(
-        f"unknown provider: {config.provider!r}. "
-        "Known: mock, anthropic, openai, openai_compat, ollama, openrouter."
-    )
+    if p == "ollama":
+        try:
+            from langchain_ollama import ChatOllama
+        except ImportError:
+            raise ImportError("Please install langchain-ollama to use the ollama provider.")
+        return ChatOllama(
+            model=config.model or "llama3",
+            base_url=config.base_url,
+            temperature=config.temperature,
+        )
+
+    if p in ("openai", "openai_compat", "openrouter"):
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError:
+            raise ImportError("Please install langchain-openai to use the openai provider.")
+        return ChatOpenAI(
+            model=config.model or "gpt-4o-mini",
+            base_url=config.base_url,
+            temperature=config.temperature,
+            max_tokens=config.max_tokens,
+            api_key=api_key or "not-needed",
+        )
+
+    raise ValueError(f"unknown provider: {config.provider!r}")

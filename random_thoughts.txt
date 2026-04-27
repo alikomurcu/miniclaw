@@ -1,0 +1,3 @@
+I should add learn python to the my notes.txt
+I should not add go drinking on friday to my notes.txt
+I should look up TU Wien online and find a stupid or funny fact to write in my notes.txt

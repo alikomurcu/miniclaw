@@ -1,47 +1,105 @@
-"""Thin adapter over MCPRouter.
+"""Native LangChain Tool Registry.
 
-Keeps the `.specs() / .call()` interface the Engine depends on, so the
-Engine never imports the router directly.
+Provides native Python `@tool` functions for the engine.
 """
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
-from ..llm import ToolSpec
-from .mcp_router import MCPRouter, ToolError
-
-__all__ = ["ToolError", "ToolRegistry", "default_registry"]
+from langchain_core.tools import BaseTool, tool
 
 
-DEFAULT_SKILLS_DIR = Path(".claude/skills")
+class ToolError(Exception):
+    pass
+
+
+@tool
+def read_file(path: str) -> str:
+    """Reads a file from the local filesystem. Use for inspecting file contents."""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except Exception as e:
+        raise ToolError(f"Error reading file {path}: {e}")
+
+
+@tool
+def run_shell(command: str, cwd: Optional[str] = None) -> str:
+    """Execute a shell command and return its combined stdout/stderr. Use for filesystem listings, git commands, running tests, etc."""
+    try:
+        proc = subprocess.run(
+            command,
+            shell=True,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            stderr = (proc.stderr or "").strip()
+            raise ToolError(f"exit {proc.returncode}" + (f": {stderr}" if stderr else ""))
+        return proc.stdout
+    except subprocess.TimeoutExpired as e:
+        raise ToolError(f"timed out after {e.timeout}s")
+    except Exception as e:
+        raise ToolError(f"Error executing command: {e}")
+
+
+@tool
+def internet_search(query: str) -> str:
+    """Search the internet for information using DuckDuckGo. Use this for general knowledge, news, or looking up documentation."""
+    try:
+        from ddgs import DDGS
+        with DDGS() as ddgs:
+            results = list(ddgs.text(query, max_results=5))
+            if not results:
+                return f"No results found for '{query}'"
+            
+            output = [f"Search results for '{query}':\n"]
+            for r in results:
+                output.append(f"Title: {r.get('title', 'N/A')}")
+                output.append(f"Snippet: {r.get('body', 'N/A')}")
+                output.append(f"Link: {r.get('href', 'N/A')}\n")
+            return "\n".join(output)
+    except Exception as e:
+        raise ToolError(f"Search failed: {e}")
+
+
+@tool
+def think(thought: str) -> str:
+    """A scratchpad for complex reasoning. Use this to plan, analyze, or verify your steps before acting. The content you provide will be echoed back to you."""
+    return thought
 
 
 class ToolRegistry:
-    def __init__(self, router: MCPRouter) -> None:
-        self._router = router
+    def __init__(self) -> None:
+        self._tools: list[BaseTool] = [read_file, run_shell, internet_search, think]
+        self._side_effects: dict[str, bool] = {
+            "read_file": False,
+            "run_shell": True,
+            "internet_search": False,
+            "think": False,
+        }
 
-    def specs(self) -> list[ToolSpec]:
-        return self._router.specs()
+    def get_tools(self) -> list[BaseTool]:
+        """Returns LangChain tools."""
+        return self._tools
 
     def call(self, name: str, tool_input: dict[str, Any]) -> str:
-        return self._router.call(name, tool_input)
-
-    def names(self) -> list[str]:
-        return [s.name for s in self._router.specs()]
+        for t in self._tools:
+            if t.name == name:
+                try:
+                    return str(t.invoke(tool_input))
+                except Exception as e:
+                    raise ToolError(str(e))
+        raise ToolError(f"unknown tool: {name}")
 
     def side_effect(self, name: str) -> bool:
-        """Whether calling `name` mutates external state. Defaults to True
-        (safe default: treat unknown tools as mutating)."""
-        try:
-            return self._router.skill(name).side_effect
-        except Exception:
-            return True
+        """Whether calling `name` mutates external state. Defaults to True."""
+        return self._side_effects.get(name, True)
 
 
-def default_registry(
-    skills_dir: Path | str = DEFAULT_SKILLS_DIR,
-) -> ToolRegistry:
-    router = MCPRouter(skills_dir).discover()
-    return ToolRegistry(router)
+def default_registry() -> ToolRegistry:
+    return ToolRegistry()

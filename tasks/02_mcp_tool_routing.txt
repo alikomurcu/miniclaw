@@ -1,11 +1,11 @@
-Task 02 — MCP tool routing with SKILL.md discovery
+Task 02 — MCP tool routing with TOOL.md discovery
 
 Goal:
   Replace the in-process ToolRegistry with an MCP-based router, so tools
   are discoverable capabilities rather than hard-coded Python functions.
 
 Scope:
-  - Define SKILL.md format: YAML frontmatter (name, description, input_schema,
+  - Define TOOL.md format: YAML frontmatter (name, description, input_schema,
     command/handler) + markdown body (model-facing instructions).
   - Implement miniclaw/tools/mcp_router.py:
       * start/connect to one or more MCP servers (local stdio)
@@ -14,19 +14,19 @@ Scope:
       * dispatch tool calls -> return observations
   - Implement miniclaw/tools/registry.py as a thin adapter over MCPRouter
     so Engine sees the same .call(name, input) interface.
-  - Ship two real skills under .claude/skills/:
-      * read_file/SKILL.md      (filesystem read, path-scoped)
-      * run_shell/SKILL.md      (shell exec, gated by Task 03)
+  - Ship two real tools under .claude/tools/:
+      * read_file/TOOL.md      (filesystem read, path-scoped)
+      * run_shell/TOOL.md      (shell exec, gated by Task 03)
 
 Deliverables:
   - miniclaw/tools/mcp_router.py
-  - .claude/skills/read_file/SKILL.md
-  - .claude/skills/run_shell/SKILL.md
+  - .claude/tools/read_file/TOOL.md
+  - .claude/tools/run_shell/TOOL.md
   - Updated registry.py
 
 Acceptance:
-  - Engine runs a task using a tool loaded from SKILL.md, with no Python
+  - Engine runs a task using a tool loaded from TOOL.md, with no Python
     code change in engine.py.
-  - Adding a new skill = dropping a new SKILL.md file, no code edit.
+  - Adding a new tool = dropping a new TOOL.md file, no code edit.
 
 Depends on: 01.
