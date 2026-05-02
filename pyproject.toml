@@ -8,6 +8,7 @@ dependencies = [
     "langgraph>=0.1.0",
     "langchain-core>=0.2.0",
     "ddgs>=9.14.0",
+    "langgraph-checkpoint-sqlite>=3.0.3",
 ]
 
 [project.optional-dependencies]

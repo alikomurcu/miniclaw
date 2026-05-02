@@ -14,8 +14,11 @@ import os
 import sys
 from pathlib import Path
 
+from langchain_core.messages import HumanMessage
+
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
+from miniclaw.sessions import open_checkpointer, list_sessions
 
 try:
     import tomllib  # Python 3.11+
@@ -69,15 +72,33 @@ def main() -> int:
     p.add_argument("--base-url", dest="base_url", help="override endpoint (openai_compat/ollama)")
     p.add_argument(
         "--task",
-        default="Read notes.txt and summarize it.",
-        help="user task to run",
+        default=None,
+        help="one-shot task; omit to enter interactive chat",
     )
     p.add_argument(
         "--yes",
         action="store_true",
         help="auto-approve every tool call (eval/CI mode — skips the gate)",
     )
+    p.add_argument(
+        "--resume",
+        nargs="?",
+        const="__pick__",
+        default=None,
+        metavar="ID",
+        help="resume a session: --resume picks interactively, --resume <id> resumes that id",
+    )
+    p.add_argument("--list-sessions", action="store_true", help="list known session ids and exit")
     args = p.parse_args()
+
+    if args.list_sessions:
+        sessions = list_sessions()
+        if not sessions:
+            print("(no sessions yet)")
+        else:
+            for s in sessions:
+                print(s)
+        return 0
 
     config = load_config(args)
     print(f"[miniclaw] provider={config.provider} model={config.model or '<default>'}")
@@ -88,12 +109,125 @@ def main() -> int:
         print(f"[miniclaw] failed to init LLM: {e}", file=sys.stderr)
         return 2
 
-    engine = Engine(llm=llm)
-    result = engine.run(args.task, auto_yes=args.yes)
-    print("\n=== RESULT ===")
-    print(result.final_answer)
-    print(f"({len(result.trace)} steps)")
-    return 0
+    checkpointer = open_checkpointer()
+    engine = Engine(llm=llm, checkpointer=checkpointer)
+
+    session_id: str | None = None
+    if args.resume == "__pick__":
+        session_id = pick_session(engine)
+        if session_id is None:
+            return 0
+    elif args.resume:
+        session_id = args.resume
+
+    if session_id:
+        had_state = engine.resume_session(session_id)
+        print(f"[{'resumed' if had_state else 'new session id'}: {session_id}]")
+
+    if args.task is not None:
+        if session_id:
+            result = engine.chat(args.task, auto_yes=args.yes)
+        else:
+            result = engine.run(args.task, auto_yes=args.yes)
+        print("\n=== RESULT ===")
+        print(result.final_answer)
+        print(f"({len(result.trace)} steps)")
+        print(f"[session: {engine.thread_id}]")
+        return 0
+
+    return run_repl(engine, auto_yes=args.yes)
+
+
+HELP_TEXT = (
+    "/help            — this message\n"
+    "/new             — start a new session (clears history)\n"
+    "/session         — show current session id\n"
+    "/resume          — pick a saved session to switch to\n"
+    "/exit, /quit     — leave"
+)
+
+
+def _session_preview(engine: Engine, thread_id: str) -> str:
+    cfg = {"configurable": {"thread_id": thread_id}}
+    try:
+        st = engine.graph.get_state(cfg)
+        msgs = st.values.get("messages", []) if st.values else []
+    except Exception:
+        return ""
+    first_human = next((m for m in msgs if isinstance(m, HumanMessage)), None)
+    if not first_human:
+        return ""
+    text = str(first_human.content).strip().replace("\n", " ")
+    return text[:60] + ("…" if len(text) > 60 else "")
+
+
+def pick_session(engine: Engine) -> str | None:
+    sessions = list_sessions()
+    if not sessions:
+        print("(no sessions to resume)")
+        return None
+    print("Sessions:")
+    for i, sid in enumerate(sessions, 1):
+        preview = _session_preview(engine, sid)
+        suffix = f"  — {preview}" if preview else ""
+        print(f"  [{i}] {sid}{suffix}")
+    while True:
+        try:
+            raw = input(f"Select [1-{len(sessions)}] (q to cancel): ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        if raw in ("", "q", "quit", "cancel"):
+            return None
+        if raw.isdigit():
+            idx = int(raw)
+            if 1 <= idx <= len(sessions):
+                return sessions[idx - 1]
+        print("invalid selection")
+
+
+def run_repl(engine: Engine, auto_yes: bool) -> int:
+    print(f"[miniclaw chat] session={engine.thread_id}  (/help for commands)")
+    while True:
+        try:
+            user_input = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+
+        if not user_input:
+            continue
+        if user_input in ("/exit", "/quit"):
+            return 0
+        if user_input == "/help":
+            print(HELP_TEXT)
+            continue
+        if user_input == "/new":
+            tid = engine.reset_session()
+            print(f"[new session: {tid}]")
+            continue
+        if user_input == "/session":
+            print(f"[session: {engine.thread_id}]")
+            continue
+        if user_input == "/resume":
+            chosen = pick_session(engine)
+            if chosen is None:
+                print("[resume cancelled]")
+            else:
+                had_state = engine.resume_session(chosen)
+                print(f"[{'resumed' if had_state else 'switched to new id'}: {chosen}]")
+            continue
+        if user_input.startswith("/"):
+            print(f"[unknown command: {user_input} — try /help]")
+            continue
+
+        try:
+            result = engine.chat(user_input, auto_yes=auto_yes)
+        except Exception as e:
+            print(f"[error] {e}", file=sys.stderr)
+            continue
+
+        print(f"\n=== ASSISTANT ===\n{result.final_answer}")
 
 
 if __name__ == "__main__":
