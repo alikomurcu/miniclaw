@@ -37,6 +37,19 @@ uv pip install -e ".[ollama]"  # For Local Ollama
 
 ---
 
+## 🔑 API Keys
+
+Depending on the provider you choose, you will need to set the corresponding environment variable:
+
+- **OpenAI**: `export OPENAI_API_KEY="sk-..."`
+- **Anthropic**: `export ANTHROPIC_API_KEY="sk-ant-..."`
+- **Google / Vertex AI**: `export GOOGLE_API_KEY="..."`
+- **Tavily** (for deep web research): `export TAVILY_API_KEY="tvly-..."`
+
+*Note: You can configure which environment variable the agent looks for by setting `api_key_env` in your `miniclaw.toml`.*
+
+---
+
 ## 🏃 Quick Start
 
 Run the agent with the default Mock LLM to see the trace in action:

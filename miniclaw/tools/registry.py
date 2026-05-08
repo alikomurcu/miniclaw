@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 from langchain_core.tools import BaseTool, tool
+from langchain_core.language_models.chat_models import BaseChatModel
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from miniclaw.trace import TraceWriter
 
 
 class ToolError(Exception):
@@ -73,15 +78,36 @@ def think(thought: str) -> str:
     return thought
 
 
+def _make_deep_research_tool(llm: BaseChatModel, trace_writer: 'TraceWriter | None' = None) -> BaseTool:
+    """Create a deep_research tool backed by the research subagent graph."""
+    from miniclaw.research import build_research_graph, run_research
+
+    research_graph = build_research_graph(llm)
+
+    @tool
+    def deep_research(query: str) -> str:
+        """Delegate a complex research task to a specialist research sub-agent.
+        The sub-agent will perform multi-hop web searches, inspect relevant
+        webpages in detail, and return a comprehensive research summary.
+        Use this when a question requires gathering and synthesising information
+        from multiple web sources."""
+        return run_research(research_graph, query, trace_writer)
+
+    return deep_research
+
+
 class ToolRegistry:
-    def __init__(self) -> None:
+    def __init__(self, llm: BaseChatModel | None = None, trace_writer: 'TraceWriter | None' = None) -> None:
         self._tools: list[BaseTool] = [read_file, run_shell, internet_search, think]
         self._side_effects: dict[str, bool] = {
             "read_file": False,
             "run_shell": True,
             "internet_search": False,
             "think": False,
+            "deep_research": False,
         }
+        if llm is not None:
+            self._tools.append(_make_deep_research_tool(llm, trace_writer))
 
     def get_tools(self) -> list[BaseTool]:
         """Returns LangChain tools."""
@@ -101,5 +127,5 @@ class ToolRegistry:
         return self._side_effects.get(name, True)
 
 
-def default_registry() -> ToolRegistry:
-    return ToolRegistry()
+def default_registry(llm: BaseChatModel | None = None, trace_writer: 'TraceWriter | None' = None) -> ToolRegistry:
+    return ToolRegistry(llm=llm, trace_writer=trace_writer)
