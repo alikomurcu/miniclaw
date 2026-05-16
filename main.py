@@ -16,9 +16,11 @@ from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
+from miniclaw.calendar import CalendarConfig, make_calendar_backend
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
 from miniclaw.sessions import open_checkpointer, list_sessions
+from miniclaw.tools import calendar_tools
 
 try:
     import tomllib  # Python 3.11+
@@ -65,6 +67,19 @@ def load_config(cli_args: argparse.Namespace) -> LLMConfig:
     )
 
 
+def load_calendar_config() -> CalendarConfig:
+    """Read [calendar] from miniclaw.toml; defaults to the in-memory test backend."""
+    if not (CONFIG_PATH.exists() and tomllib is not None):
+        return CalendarConfig()
+    with CONFIG_PATH.open("rb") as f:
+        section = tomllib.load(f).get("calendar") or {}
+    if not section:
+        return CalendarConfig()
+    known = {f for f in CalendarConfig.__dataclass_fields__}  # type: ignore[attr-defined]
+    filtered = {k: v for k, v in section.items() if k in known}
+    return CalendarConfig(**filtered)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="miniclaw")
     p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | ollama")
@@ -108,6 +123,10 @@ def main() -> int:
     except (ImportError, RuntimeError, ValueError) as e:
         print(f"[miniclaw] failed to init LLM: {e}", file=sys.stderr)
         return 2
+
+    cal_cfg = load_calendar_config()
+    calendar_tools.configure(lambda: make_calendar_backend(cal_cfg))
+    print(f"[miniclaw] calendar={cal_cfg.provider}")
 
     checkpointer = open_checkpointer()
     engine = Engine(llm=llm, checkpointer=checkpointer)

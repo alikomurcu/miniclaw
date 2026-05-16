@@ -1,0 +1,47 @@
+FROM python:3.12-slim
+
+ARG AGENT_UID=10001
+ARG AGENT_GID=10001
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+RUN set -eux; \
+    groupadd --system --gid "${AGENT_GID}" myagent; \
+    useradd \
+      --system \
+      --uid "${AGENT_UID}" \
+      --gid "${AGENT_GID}" \
+      --home-dir /home/myagent \
+      --create-home \
+      --shell /bin/bash \
+      myagent; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      tini \
+      bubblewrap \
+      git \
+    ; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p \
+      /srv/myagent/main \
+      /srv/myagent/state \
+      /srv/myagent/subagents \
+      /srv/myagent/logs \
+      /etc/myagent; \
+    chown -R myagent:myagent /srv/myagent /home/myagent
+
+USER myagent:myagent
+WORKDIR /srv/myagent/main
+
+ENV HOME=/home/myagent
+ENV PATH="/home/myagent/.local/bin:${PATH}"
+
+# Install runtime deps into the user site-packages. Source is bind-mounted
+# at runtime so edits take effect without a rebuild.
+COPY --chown=myagent:myagent requirements.txt /tmp/requirements.txt
+RUN pip install --user --no-cache-dir -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+
+ENTRYPOINT ["/usr/bin/tini", "--", "python", "main.py"]
