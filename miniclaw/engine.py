@@ -1,7 +1,8 @@
-"""ReAct engine: Reason -> Act -> Observe.
+"""ReAct engine: Reason -> Act -> Observe, with conditional compaction.
 
-Refactored to use LangChain and LangGraph across the board,
-including native Human-in-the-Loop execution.
+State holds only the canonical LangChain message list (plus a step counter).
+The per-step trace is derived from messages on demand — see
+`miniclaw.memory.trace.derive_trace`.
 """
 
 from dataclasses import dataclass, field
@@ -17,21 +18,16 @@ from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import BaseMessage, AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from . import sessions as _sessions
+from . import skills as _skills
 from .llm import MockLLM
+from .memory import long_term
+from .memory.short_term import SUMMARY_TAG, compact_messages, needs_compaction, token_estimate
+from .memory.trace import TraceStep, derive_trace
 from .tools.registry import ToolError, ToolRegistry, default_registry
 
 
 DENIED_OBSERVATION = "[denied by user — the human did not approve this tool call]"
-
-
-class TraceStep(TypedDict):
-    i: int
-    thought: str
-    tool: str | None
-    tool_input: dict[str, Any] | None
-    observation: str | None
-    final_answer: str | None
-    permission: str | None
 
 
 @dataclass
@@ -42,7 +38,6 @@ class RunResult:
 
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
-    trace: list[TraceStep]
     step_count: int
 
 
@@ -54,6 +49,8 @@ class Engine:
         max_steps: int = 10,
         system_prompt: str | None = None,
         checkpointer: Any = None,
+        compact_threshold_tokens: int = 8000,
+        compact_keep_last: int = 6,
     ) -> None:
         self.llm = llm or MockLLM()
         self.tools = tools or default_registry()
@@ -65,6 +62,8 @@ class Engine:
             "human; if that happens, adapt — do not retry the same call."
         )
         self.checkpointer = checkpointer or MemorySaver()
+        self.compact_threshold_tokens = compact_threshold_tokens
+        self.compact_keep_last = compact_keep_last
         self.graph = self._build_graph()
         self.thread_id = self._new_thread_id()
         self._initialized = False
@@ -91,111 +90,123 @@ class Engine:
 
     def _build_system_content(self) -> str:
         content = self.system_prompt
-        skills_dir = pathlib.Path(".claude/skills")
-        if skills_dir.exists():
-            for skill_file in sorted(skills_dir.glob("*.md")):
-                body = skill_file.read_text(encoding="utf-8")
-                content += f"\n\n--- Skill/Playbook: {skill_file.name} ---\n{body}"
+        agents_md = long_term.load()
+        if agents_md.strip():
+            content += (
+                "\n\n--- Long-term memory (AGENTS.md) ---\n"
+                "This is persistent cross-session knowledge. Treat `## Facts` "
+                "and `## Preferences` as authoritative for the user/project. "
+                "When you learn something durable, append it via the "
+                "`remember` tool; when something becomes wrong, use `forget`.\n\n"
+                f"{agents_md}"
+            )
+        cards = _skills.discover()
+        if cards:
+            index = _skills.format_index(cards)
+            content += (
+                "\n\n--- Available skills (progressive disclosure) ---\n"
+                "Each entry is `name: description`. The body is NOT loaded "
+                "by default — call `load_skill(name)` when a task matches "
+                "one of these descriptions and you need the full procedure.\n\n"
+                f"{index}"
+            )
         return content
 
     def _build_graph(self):
         workflow = StateGraph(AgentState)
-        
+
         workflow.add_node("reason", self.reason_node)
         workflow.add_node("act", self.act_node)
-        
-        workflow.add_edge(START, "reason")
+        workflow.add_node("compact", self.compact_node)
+
+        workflow.set_conditional_entry_point(
+            self._route_pre_reason,
+            {"compact": "compact", "reason": "reason"},
+        )
         workflow.add_conditional_edges("reason", self.route_after_reason)
-        workflow.add_edge("act", "reason")
-        
+        workflow.add_conditional_edges(
+            "act",
+            self._route_pre_reason,
+            {"compact": "compact", "reason": "reason"},
+        )
+        workflow.add_edge("compact", "reason")
+
         return workflow.compile(checkpointer=self.checkpointer, interrupt_before=["act"])
+
+    def _route_pre_reason(self, state: AgentState) -> str:
+        if needs_compaction(state["messages"], self.compact_threshold_tokens):
+            return "compact"
+        return "reason"
+
+    def compact_node(self, state: AgentState) -> dict:
+        messages = state["messages"]
+        before = token_estimate(messages)
+        removals, summary = compact_messages(
+            messages, self.llm, keep_last=self.compact_keep_last
+        )
+        if not removals or summary is None:
+            return {}
+        print(
+            f"[compact] {len(removals)} messages dropped; "
+            f"~{before} tokens -> summary added"
+        )
+        return {"messages": [*removals, summary]}
 
     def reason_node(self, state: AgentState) -> dict:
         i = state.get("step_count", 0)
-        
+
         llm_with_tools = self.llm.bind_tools(self.tools.get_tools())
         resp = llm_with_tools.invoke(state["messages"])
-        
+
         print(f"\n[step {i}] THOUGHT: {resp.content}")
-        
-        trace = list(state.get("trace", []))
-        
+
         if not resp.tool_calls:
             print(f"[step {i}] FINAL: {resp.content}")
-            trace.append(
-                TraceStep(
-                    i=i,
-                    thought=str(resp.content),
-                    tool=None,
-                    tool_input=None,
-                    observation=None,
-                    final_answer=str(resp.content),
-                    permission=None,
-                )
-            )
         else:
             for tc in resp.tool_calls:
                 print(f"[step {i}] PROPOSE: {tc['name']}({tc['args']})")
-                
+
         return {
             "messages": [resp],
-            "trace": trace,
             "step_count": i + 1,
         }
 
     def route_after_reason(self, state: AgentState) -> str:
         last_message = state["messages"][-1]
-        
+
         if getattr(last_message, "tool_calls", None):
             return "act"
-            
+
         if state.get("step_count", 0) >= self.max_steps:
             return END
-            
+
         return END
 
     def act_node(self, state: AgentState) -> dict:
         ai_message = next((m for m in reversed(state["messages"]) if isinstance(m, AIMessage)), None)
         i = state.get("step_count", 0) - 1
-        
-        trace = list(state.get("trace", []))
+
         tool_messages = []
-        
         answered_ids = {m.tool_call_id for m in state["messages"] if isinstance(m, ToolMessage)}
-        
+
         for tc in ai_message.tool_calls:
             if tc["id"] in answered_ids:
                 continue
-            
+
             print(f"[step {i}] ACT: {tc['name']}({tc['args']})")
             try:
                 observation = self.tools.call(tc["name"], tc["args"])
             except ToolError as e:
                 observation = f"ERROR: {e}"
-                
+
             print(f"[step {i}] OBSERVE: {observation!r}")
-            
+
             tool_messages.append(ToolMessage(
                 content=observation,
                 tool_call_id=tc["id"]
             ))
-            
-            trace.append(
-                TraceStep(
-                    i=i,
-                    thought=str(ai_message.content),
-                    tool=tc["name"],
-                    tool_input=tc["args"],
-                    observation=observation,
-                    final_answer=None,
-                    permission="allow",
-                )
-            )
-            
-        return {
-            "messages": tool_messages,
-            "trace": trace
-        }
+
+        return {"messages": tool_messages}
 
     def _render_prompt(self, tool_name: str, tool_input: dict, side_effect: bool) -> str:
         tag = "WRITE" if side_effect else "READ"
@@ -213,6 +224,10 @@ class Engine:
         """One conversational turn. Reuses checkpointed state across calls
         until reset_session() is invoked."""
         config = {"configurable": {"thread_id": self.thread_id}}
+        try:
+            _sessions.touch_session(self.thread_id)
+        except Exception:
+            pass
 
         if not self._initialized:
             initial_state = {
@@ -220,7 +235,6 @@ class Engine:
                     SystemMessage(content=self._build_system_content()),
                     HumanMessage(content=user_input),
                 ],
-                "trace": [],
                 "step_count": 0,
             }
             self.graph.invoke(initial_state, config)
@@ -234,6 +248,68 @@ class Engine:
         """One-shot mode — fresh session per call."""
         self.reset_session()
         return self.chat(user_task, auto_yes)
+
+    def get_trace(self) -> list[TraceStep]:
+        """Project the current session's messages into a trace view."""
+        config = {"configurable": {"thread_id": self.thread_id}}
+        state = self.graph.get_state(config)
+        if not state.values:
+            return []
+        return derive_trace(state.values.get("messages", []))
+
+    def token_count(self) -> int:
+        config = {"configurable": {"thread_id": self.thread_id}}
+        state = self.graph.get_state(config)
+        if not state.values:
+            return 0
+        return token_estimate(state.values.get("messages", []))
+
+    def force_compact(self) -> dict:
+        """Run compaction on demand, ignoring the token threshold. Returns
+        a small report dict ({removed, summary_chars, tokens_before, tokens_after})."""
+        config = {"configurable": {"thread_id": self.thread_id}}
+        state = self.graph.get_state(config)
+        if not state.values:
+            return {"removed": 0, "reason": "no active session state"}
+        messages = state.values.get("messages", [])
+        before = token_estimate(messages)
+        removals, summary = compact_messages(
+            messages, self.llm, keep_last=self.compact_keep_last
+        )
+        if not removals or summary is None:
+            return {"removed": 0, "tokens_before": before, "reason": "nothing to compact"}
+        self.graph.update_state(
+            config, {"messages": [*removals, summary]}, as_node="compact"
+        )
+        after_state = self.graph.get_state(config)
+        after = token_estimate(after_state.values.get("messages", []))
+        return {
+            "removed": len(removals),
+            "summary_chars": len(summary.content),
+            "tokens_before": before,
+            "tokens_after": after,
+        }
+
+    def memory_stats(self) -> dict:
+        """Snapshot of memory-subsystem state for the current session."""
+        config = {"configurable": {"thread_id": self.thread_id}}
+        state = self.graph.get_state(config)
+        messages = state.values.get("messages", []) if state.values else []
+        summaries = sum(
+            1
+            for m in messages
+            if isinstance(m, SystemMessage) and SUMMARY_TAG in str(m.content)
+        )
+        agents_md = long_term.load()
+        return {
+            "thread_id": self.thread_id,
+            "messages": len(messages),
+            "tokens_est": token_estimate(messages),
+            "compact_threshold": self.compact_threshold_tokens,
+            "compactions": summaries,
+            "agents_md_bytes": len(agents_md),
+            "skills": len(_skills.discover()),
+        }
 
     def _drive_until_done(self, config: dict, auto_yes: bool) -> RunResult:
         while True:
@@ -250,7 +326,6 @@ class Engine:
                 continue
 
             i = state.values.get("step_count", 0) - 1
-            trace = list(state.values.get("trace", []))
             denied_messages = []
 
             for tc in ai_message.tool_calls:
@@ -274,28 +349,20 @@ class Engine:
                         tool_call_id=tc["id"],
                         status="error",
                     ))
-                    trace.append(TraceStep(
-                        i=i,
-                        thought=str(ai_message.content),
-                        tool=tc["name"],
-                        tool_input=tc["args"],
-                        observation=DENIED_OBSERVATION,
-                        final_answer=None,
-                        permission="deny",
-                    ))
                 else:
                     print(f"[step {i}] DECISION: allow")
 
             if denied_messages:
-                self.graph.update_state(config, {"messages": denied_messages, "trace": trace}, as_node="act")
+                self.graph.update_state(config, {"messages": denied_messages}, as_node="act")
 
             self.graph.invoke(None, config)
 
         final_state = self.graph.get_state(config)
         messages = final_state.values["messages"]
         last_message = messages[-1] if messages else None
+        trace = derive_trace(messages)
 
         if isinstance(last_message, AIMessage) and not getattr(last_message, "tool_calls", None):
-            return RunResult(final_answer=str(last_message.content), trace=final_state.values.get("trace", []))
+            return RunResult(final_answer=str(last_message.content), trace=trace)
 
-        return RunResult(final_answer="(halted: max_steps reached)", trace=final_state.values.get("trace", []))
+        return RunResult(final_answer="(halted: max_steps reached)", trace=trace)

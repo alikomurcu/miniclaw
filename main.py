@@ -12,13 +12,21 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
-from miniclaw.sessions import open_checkpointer, list_sessions
+from miniclaw.sessions import (
+    delete_session,
+    list_session_infos,
+    list_sessions,
+    open_checkpointer,
+    prune_sessions,
+    vacuum,
+)
 
 try:
     import tomllib  # Python 3.11+
@@ -89,15 +97,46 @@ def main() -> int:
         help="resume a session: --resume picks interactively, --resume <id> resumes that id",
     )
     p.add_argument("--list-sessions", action="store_true", help="list known session ids and exit")
+    p.add_argument("--delete-session", metavar="ID", help="delete one session and exit")
+    p.add_argument(
+        "--prune-older-than",
+        type=float,
+        metavar="DAYS",
+        help="delete sessions inactive for more than DAYS, then exit",
+    )
     args = p.parse_args()
 
     if args.list_sessions:
-        sessions = list_sessions()
-        if not sessions:
+        infos = list_session_infos()
+        if not infos:
             print("(no sessions yet)")
         else:
-            for s in sessions:
-                print(s)
+            now = time.time()
+            for info in infos:
+                age = (
+                    "never"
+                    if info.last_active == 0
+                    else _humanize_age(now - info.last_active)
+                )
+                print(f"{info.thread_id}  last_active={age}")
+        return 0
+
+    if args.delete_session:
+        removed = delete_session(args.delete_session)
+        print(
+            f"[deleted: {args.delete_session}]" if removed
+            else f"[no such session: {args.delete_session}]"
+        )
+        return 0 if removed else 1
+
+    if args.prune_older_than is not None:
+        removed = prune_sessions(args.prune_older_than)
+        if not removed:
+            print(f"[nothing to prune older than {args.prune_older_than} day(s)]")
+        else:
+            for tid in removed:
+                print(f"[pruned: {tid}]")
+            vacuum()
         return 0
 
     config = load_config(args)
@@ -143,8 +182,22 @@ HELP_TEXT = (
     "/new             — start a new session (clears history)\n"
     "/session         — show current session id\n"
     "/resume          — pick a saved session to switch to\n"
+    "/mem             — show memory subsystem stats\n"
+    "/compact         — summarize older turns now (ignores threshold)\n"
+    "/delete <id>     — delete a saved session\n"
+    "/prune <days>    — delete sessions inactive longer than DAYS\n"
     "/exit, /quit     — leave"
 )
+
+
+def _humanize_age(seconds: float) -> str:
+    if seconds < 60:
+        return f"{int(seconds)}s ago"
+    if seconds < 3600:
+        return f"{int(seconds / 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds / 3600)}h ago"
+    return f"{int(seconds / 86400)}d ago"
 
 
 def _session_preview(engine: Engine, thread_id: str) -> str:
@@ -208,6 +261,64 @@ def run_repl(engine: Engine, auto_yes: bool) -> int:
             continue
         if user_input == "/session":
             print(f"[session: {engine.thread_id}]")
+            continue
+        if user_input == "/mem":
+            s = engine.memory_stats()
+            steps = len(engine.get_trace())
+            print(
+                f"[mem]"
+                f"  ~{s['tokens_est']} tokens"
+                f"  msgs={s['messages']}"
+                f"  steps={steps}"
+                f"  compactions={s['compactions']}"
+                f"  (threshold >{s['compact_threshold']})\n"
+                f"      AGENTS.md={s['agents_md_bytes']}B"
+                f"  skills={s['skills']}"
+            )
+            continue
+        if user_input == "/compact":
+            report = engine.force_compact()
+            if report.get("removed"):
+                print(
+                    f"[compact] {report['removed']} messages dropped, "
+                    f"summary={report['summary_chars']}B, "
+                    f"~{report['tokens_before']} -> ~{report['tokens_after']} tokens"
+                )
+            else:
+                reason = report.get("reason", "no change")
+                print(f"[compact] {reason}")
+            continue
+        if user_input.startswith("/delete"):
+            parts = user_input.split(maxsplit=1)
+            if len(parts) != 2:
+                print("[usage: /delete <session-id>]")
+                continue
+            target = parts[1].strip()
+            if target == engine.thread_id:
+                print("[refusing to delete the active session — switch first]")
+                continue
+            print(
+                f"[deleted: {target}]" if delete_session(target)
+                else f"[no such session: {target}]"
+            )
+            continue
+        if user_input.startswith("/prune"):
+            parts = user_input.split(maxsplit=1)
+            if len(parts) != 2:
+                print("[usage: /prune <days>]")
+                continue
+            try:
+                days = float(parts[1])
+            except ValueError:
+                print("[usage: /prune <days>]")
+                continue
+            removed = prune_sessions(days)
+            if not removed:
+                print(f"[nothing to prune older than {days} day(s)]")
+            else:
+                for tid in removed:
+                    print(f"[pruned: {tid}]")
+                vacuum()
             continue
         if user_input == "/resume":
             chosen = pick_session(engine)
