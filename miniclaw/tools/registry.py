@@ -97,13 +97,33 @@ def _make_deep_research_tool(llm: BaseChatModel, trace_writer: 'TraceWriter | No
 
 
 class ToolRegistry:
-    def __init__(self, llm: BaseChatModel | None = None, trace_writer: 'TraceWriter | None' = None) -> None:
-        self._tools: list[BaseTool] = [read_file, run_shell, internet_search, think]
+    def __init__(self) -> None:
+        from .calendar_tools import (
+            calendar_create_event,
+            calendar_update_event,
+            calendar_delete_event,
+            calendar_list_events,
+        )
+
+        self._tools: list[BaseTool] = [
+            read_file,
+            run_shell,
+            internet_search,
+            think,
+            calendar_create_event,
+            calendar_update_event,
+            calendar_delete_event,
+            calendar_list_events,
+        ]
         self._side_effects: dict[str, bool] = {
             "read_file": False,
             "run_shell": True,
             "internet_search": False,
             "think": False,
+            "calendar_create_event": True,
+            "calendar_update_event": True,
+            "calendar_delete_event": True,
+            "calendar_list_events": False,
             "deep_research": False,
         }
         if llm is not None:
