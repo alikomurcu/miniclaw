@@ -19,6 +19,14 @@ from langchain_core.messages import HumanMessage
 
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
+from miniclaw.repl_ui import (
+    format_toolbar,
+    help_text,
+    make_session,
+    print_session_panel,
+    print_welcome,
+    read_input,
+)
 from miniclaw.sessions import (
     delete_session,
     list_session_infos,
@@ -75,7 +83,7 @@ def load_config(cli_args: argparse.Namespace) -> LLMConfig:
 
 def main() -> int:
     p = argparse.ArgumentParser(prog="miniclaw")
-    p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | ollama")
+    p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | gemini | google | ollama")
     p.add_argument("--model", help="model id (provider-specific)")
     p.add_argument("--base-url", dest="base_url", help="override endpoint (openai_compat/ollama)")
     p.add_argument(
@@ -174,20 +182,14 @@ def main() -> int:
         print(f"[session: {engine.thread_id}]")
         return 0
 
-    return run_repl(engine, auto_yes=args.yes)
+    return run_repl(
+        engine,
+        auto_yes=args.yes,
+        provider=config.provider,
+        model=config.model,
+    )
 
 
-HELP_TEXT = (
-    "/help            — this message\n"
-    "/new             — start a new session (clears history)\n"
-    "/session         — show current session id\n"
-    "/resume          — pick a saved session to switch to\n"
-    "/mem             — show memory subsystem stats\n"
-    "/compact         — summarize older turns now (ignores threshold)\n"
-    "/delete <id>     — delete a saved session\n"
-    "/prune <days>    — delete sessions inactive longer than DAYS\n"
-    "/exit, /quit     — leave"
-)
 
 
 def _humanize_age(seconds: float) -> str:
@@ -214,19 +216,28 @@ def _session_preview(engine: Engine, thread_id: str) -> str:
     return text[:60] + ("…" if len(text) > 60 else "")
 
 
-def pick_session(engine: Engine) -> str | None:
-    sessions = list_sessions()
+def pick_session(
+    engine: Engine,
+    purpose: str = "resume",
+    exclude: set[str] | None = None,
+) -> str | None:
+    """Numbered picker. `purpose` shows in the empty-state and prompt."""
+    exclude = exclude or set()
+    sessions = [s for s in list_sessions() if s not in exclude]
     if not sessions:
-        print("(no sessions to resume)")
+        print(f"(no sessions to {purpose})")
         return None
     print("Sessions:")
     for i, sid in enumerate(sessions, 1):
         preview = _session_preview(engine, sid)
+        marker = " (current)" if sid == engine.thread_id else ""
         suffix = f"  — {preview}" if preview else ""
-        print(f"  [{i}] {sid}{suffix}")
+        print(f"  [{i}] {sid}{marker}{suffix}")
     while True:
         try:
-            raw = input(f"Select [1-{len(sessions)}] (q to cancel): ").strip().lower()
+            raw = input(
+                f"{purpose.capitalize()} which? [1-{len(sessions)}] (q to cancel): "
+            ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return None
@@ -239,11 +250,25 @@ def pick_session(engine: Engine) -> str | None:
         print("invalid selection")
 
 
-def run_repl(engine: Engine, auto_yes: bool) -> int:
-    print(f"[miniclaw chat] session={engine.thread_id}  (/help for commands)")
+def run_repl(
+    engine: Engine,
+    auto_yes: bool,
+    provider: str = "",
+    model: str | None = None,
+) -> int:
+    print_welcome(engine.thread_id, provider=provider, model=model)
+
+    def _toolbar():
+        try:
+            return format_toolbar({**engine.memory_stats(),
+                                   "steps": len(engine.get_trace())})
+        except Exception:
+            return [("class:bottom-toolbar.label", " (stats unavailable) ")]
+
+    session = make_session(bottom_toolbar=_toolbar)
     while True:
         try:
-            user_input = input("\n> ").strip()
+            user_input = read_input(session).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -253,14 +278,18 @@ def run_repl(engine: Engine, auto_yes: bool) -> int:
         if user_input in ("/exit", "/quit"):
             return 0
         if user_input == "/help":
-            print(HELP_TEXT)
+            print(help_text())
             continue
         if user_input == "/new":
             tid = engine.reset_session()
             print(f"[new session: {tid}]")
             continue
         if user_input == "/session":
-            print(f"[session: {engine.thread_id}]")
+            print_session_panel(
+                engine.session_details(),
+                provider=provider,
+                model=model,
+            )
             continue
         if user_input == "/mem":
             s = engine.memory_stats()
@@ -290,12 +319,24 @@ def run_repl(engine: Engine, auto_yes: bool) -> int:
             continue
         if user_input.startswith("/delete"):
             parts = user_input.split(maxsplit=1)
-            if len(parts) != 2:
-                print("[usage: /delete <session-id>]")
-                continue
-            target = parts[1].strip()
+            target = parts[1].strip() if len(parts) == 2 else None
+            if target is None:
+                target = pick_session(
+                    engine, purpose="delete", exclude={engine.thread_id}
+                )
+                if target is None:
+                    print("[delete cancelled]")
+                    continue
             if target == engine.thread_id:
                 print("[refusing to delete the active session — switch first]")
+                continue
+            try:
+                confirm = input(f"Delete '{target}'? [y/N]: ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print("\n[delete cancelled]")
+                continue
+            if confirm not in ("y", "yes"):
+                print("[delete cancelled]")
                 continue
             print(
                 f"[deleted: {target}]" if delete_session(target)

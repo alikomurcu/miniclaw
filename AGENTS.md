@@ -10,6 +10,6 @@ edit by hand.
 ## Preferences
 - Keep responses terse; prefer short final answers over long explanations.
 - When in doubt about a destructive action, propose it as a plan first.
+- User prefers to access the Türkiye Süper Lig standings via the beIN SPORTS link.
 
 ## Open Questions
-

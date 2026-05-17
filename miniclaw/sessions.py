@@ -116,6 +116,25 @@ def list_session_infos(db_path: Path = DEFAULT_DB) -> list[SessionInfo]:
         conn.close()
 
 
+def get_session_info(
+    thread_id: str, db_path: Path = DEFAULT_DB
+) -> SessionInfo | None:
+    if not db_path.exists():
+        return None
+    conn = _connect(db_path)
+    try:
+        _migrate(conn)
+        row = conn.execute(
+            "SELECT created_at, last_active FROM session_meta WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return SessionInfo(thread_id, row[0], row[1])
+    finally:
+        conn.close()
+
+
 def delete_session(thread_id: str, db_path: Path = DEFAULT_DB) -> bool:
     """Drop one thread's checkpoints, writes, and metadata. Returns True if
     anything was removed."""

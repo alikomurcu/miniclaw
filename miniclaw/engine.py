@@ -290,6 +290,30 @@ class Engine:
             "tokens_after": after,
         }
 
+    def session_details(self) -> dict:
+        """Rich snapshot for the /session panel: identity, lifecycle, and
+        memory state. Safe to call when there's no active state."""
+        config = {"configurable": {"thread_id": self.thread_id}}
+        state = self.graph.get_state(config)
+        messages = state.values.get("messages", []) if state.values else []
+        first_human = next(
+            (m for m in messages if isinstance(m, HumanMessage)), None
+        )
+        last_human = next(
+            (m for m in reversed(messages) if isinstance(m, HumanMessage)), None
+        )
+        info = _sessions.get_session_info(self.thread_id)
+        stats = self.memory_stats()
+        stats.update({
+            "created_at": info.created_at if info else None,
+            "last_active": info.last_active if info else None,
+            "first_task": str(first_human.content) if first_human else None,
+            "last_user_msg": str(last_human.content) if last_human else None,
+            "steps": len(derive_trace(messages)),
+            "max_steps": self.max_steps,
+        })
+        return stats
+
     def memory_stats(self) -> dict:
         """Snapshot of memory-subsystem state for the current session."""
         config = {"configurable": {"thread_id": self.thread_id}}
