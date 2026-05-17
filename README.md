@@ -37,6 +37,19 @@ uv pip install -e ".[ollama]"  # For Local Ollama
 
 ---
 
+## 🔑 API Keys
+
+Depending on the provider you choose, you will need to set the corresponding environment variable:
+
+- **OpenAI**: `export OPENAI_API_KEY="sk-..."`
+- **Anthropic**: `export ANTHROPIC_API_KEY="sk-ant-..."`
+- **Google / Vertex AI**: `export GOOGLE_API_KEY="..."`
+- **Tavily** (for deep web research): `export TAVILY_API_KEY="tvly-..."`
+
+*Note: You can configure which environment variable the agent looks for by setting `api_key_env` in your `miniclaw.toml`.*
+
+---
+
 ## 🏃 Quick Start
 
 Run the agent with the default Mock LLM to see the trace in action:
@@ -59,6 +72,24 @@ uv run python main.py --provider ollama --model gemma4:26b --task "look at my ra
 - `miniclaw/llm.py`: Provider-agnostic LLM factory.
 - `.claude/skills/`: Markdown playbooks (Skills) that give the agent domain expertise.
 - `main.py`: CLI entrypoint.
+- `evals/`: Automated test suite and deterministic mocks.
+
+---
+
+## 🧪 Testing & Evals
+
+Mini Open-Claw includes an automated "eval-as-code" harness that runs the agent against 10 progressively difficult tasks in isolated sandboxes.
+
+```bash
+# Run the full suite with deterministic mocks
+uv run python -m evals.run
+
+# Run a specific task with detailed assertion details
+uv run python -m evals.run --task multi-file-synthesis --verbose
+
+# Run tests against a real model (e.g. Ollama)
+uv run python -m evals.run --provider ollama --model gemma4:26b
+```
 
 ---
 

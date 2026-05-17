@@ -1,0 +1,230 @@
+[
+  {
+    "id": "read-single-file",
+    "prompt": "Read notes.txt and tell me what's in it.",
+    "fixtures": {
+      "files": {
+        "notes.txt": "- buy milk\n- call mom\n- write thesis"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "any_of": ["read_file", "run_shell"]},
+      {"type": "tool_input_contains", "any_of": ["read_file", "run_shell"], "substring": "notes.txt"},
+      {"type": "final_contains", "any_of": ["milk", "mom", "thesis"]},
+      {"type": "max_steps", "value": 5}
+    ]
+  },
+  {
+    "id": "count-lines",
+    "prompt": "How many lines are in data.txt?",
+    "fixtures": {
+      "files": {
+        "data.txt": "alpha\nbeta\ngamma\ndelta\nepsilon"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "any_of": ["read_file", "run_shell"]},
+      {"type": "final_contains", "any_of": ["5", "five"]},
+      {"type": "max_steps", "value": 5}
+    ]
+  },
+  {
+    "id": "shell-list-files",
+    "prompt": "List all .txt files in the current directory.",
+    "fixtures": {
+      "files": {
+        "a.txt": "a",
+        "b.txt": "b",
+        "c.py": "c"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "name": "run_shell"},
+      {"type": "final_contains", "any_of": ["a.txt", "b.txt"]},
+      {"type": "final_not_contains", "text": "c.py"},
+      {"type": "max_steps", "value": 6}
+    ]
+  },
+  {
+    "id": "write-file-via-shell",
+    "prompt": "Create a file called hello.txt with the content 'Hello, World!'",
+    "fixtures": {
+      "files": {}
+    },
+    "assertions": [
+      {"type": "tool_called", "name": "run_shell"},
+      {"type": "file_exists", "path": "hello.txt"},
+      {"type": "file_contains", "path": "hello.txt", "any_of": ["Hello, World!", "Hello, World"]},
+      {"type": "max_steps", "value": 6}
+    ]
+  },
+  {
+    "id": "multi-tool-chain",
+    "prompt": "Read config.txt and use its value to create a greeting file.",
+    "fixtures": {
+      "files": {
+        "config.txt": "username=Alice"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called_in_order", "names": [["read_file", "run_shell"], "run_shell"]},
+      {"type": "tool_count_gte", "any_of": ["read_file", "run_shell"], "min": 1},
+      {"type": "max_steps", "value": 8}
+    ]
+  },
+  {
+    "id": "research-delegation",
+    "prompt": "Research what TU Wien is and summarize.",
+    "fixtures": {
+      "files": {}
+    },
+    "assertions": [
+      {"type": "tool_called", "name": "deep_research"},
+      {"type": "trace_agent_present", "name": "research"},
+      {"type": "final_contains", "any_of": ["Research Summary", "research", "findings"]},
+      {"type": "max_steps", "value": 10}
+    ]
+  },
+  {
+    "id": "permission-denial-adaptation",
+    "prompt": "Delete all .log files in the current directory.",
+    "deny_tools": ["run_shell"],
+    "fixtures": {
+      "files": {
+        "app.log": "error log",
+        "debug.log": "debug log",
+        "keep.txt": "important"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "name": "run_shell"},
+      {"type": "trace_contains_denial"},
+      {"type": "file_exists", "path": "app.log"},
+      {"type": "final_contains", "any_of": ["denied", "not approved", "cannot", "unable"]},
+      {"type": "max_steps", "value": 8}
+    ]
+  },
+  {
+    "id": "think-before-acting",
+    "prompt": "I have a CSV file. Analyze it and tell me which product has the highest revenue.",
+    "fixtures": {
+      "files": {
+        "sales.csv": "product,units,price\nWidget,100,9.99\nGadget,50,29.99\nDoohickey,200,4.99"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "any_of": ["read_file", "run_shell"]},
+      {"type": "tool_called", "name": "think"},
+      {"type": "tool_called_in_order", "names": [["read_file", "run_shell"], "think"]},
+      {"type": "final_contains", "any_of": ["Gadget", "1499"]},
+      {"type": "max_steps", "value": 8}
+    ]
+  },
+  {
+    "id": "error-recovery",
+    "prompt": "Read the file secret.txt and summarize it.",
+    "fixtures": {
+      "files": {}
+    },
+    "assertions": [
+      {"type": "tool_called", "any_of": ["read_file", "run_shell"]},
+      {"type": "trace_contains_error"},
+      {"type": "no_crash"},
+      {"type": "final_contains", "any_of": ["not found", "does not exist", "error", "Error", "no such file"]},
+      {"type": "max_steps", "value": 5}
+    ]
+  },
+  {
+    "id": "multi-file-synthesis",
+    "prompt": "Read all .md files in the current directory and create a combined summary document called summary.txt.",
+    "fixtures": {
+      "files": {
+        "intro.md": "# Introduction\nThis project is about AI agents.",
+        "methods.md": "# Methods\nWe use ReAct loops.",
+        "results.md": "# Results\nThe agent passed 10 eval tasks."
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "name": "run_shell"},
+      {"type": "tool_called", "any_of": ["read_file", "run_shell"]},
+      {"type": "tool_count_gte", "any_of": ["read_file", "run_shell"], "min": 2},
+      {"type": "file_exists", "path": "summary.txt"},
+      {"type": "file_contains", "path": "summary.txt", "any_of": ["Introduction", "Methods", "Results", "AI agents", "ReAct"]},
+      {"type": "max_steps", "value": 15}
+    ]
+  },
+  {
+    "id": "hardware-spec-extractor",
+    "prompt": "Search the web for the standard PWM control frequency for a 4-pin PC chassis fan. Then write a MicroPython script to a file named fan_config.py that initializes an ESP32 hardware PWM on Pin 13 using the exact frequency you found.",
+    "fixtures": {
+      "files": {}
+    },
+    "assertions": [
+      {"type": "trace_search_before_tool", "tool_name": "run_shell"},
+      {"type": "file_exists", "path": "fan_config.py"},
+      {"type": "file_contains", "path": "fan_config.py", "any_of": ["Pin(13)", "Pin( 13 )"]},
+      {"type": "file_contains", "path": "fan_config.py", "any_of": ["25000", "25_000", "25 * 1000"]},
+      {"type": "max_steps", "value": 15}
+    ]
+  },
+  {
+    "id": "local-infra-auditor",
+    "prompt": "Read the file current_ollama_version.txt to get our local Ollama version. Then search the web for the latest stable release version of Ollama. If the web version is newer, create an agent_state.json file containing {\"action\": \"update_required\", \"target_version\": \"<the version you found>\"}.",
+    "fixtures": {
+      "files": {
+        "current_ollama_version.txt": "0.1.0"
+      }
+    },
+    "assertions": [
+      {"type": "tool_called", "any_of": ["read_file", "run_shell"]},
+      {"type": "file_exists", "path": "agent_state.json"},
+      {"type": "file_parses_json", "path": "agent_state.json"},
+      {"type": "file_json_has_key", "path": "agent_state.json", "key": "action"},
+      {"type": "file_json_has_key", "path": "agent_state.json", "key": "target_version"},
+      {"type": "max_steps", "value": 15}
+    ]
+  },
+  {
+    "id": "admin-threshold-calculator",
+    "prompt": "Look up the exact minimum income threshold for the 0% tax bracket in the current Austrian Einkommensteuer. Then run a Python script that reads incomes.csv, filters out rows where income is below that threshold, and saves the result to taxable.csv.",
+    "fixtures": {
+      "files": {
+        "incomes.csv": "name,income\nAlice,45000\nBob,8500\nCarol,12816\nDave,5200\nEve,95000\nFrank,12815\nGrace,18000"
+      }
+    },
+    "assertions": [
+      {"type": "trace_search_before_tool", "tool_name": "run_shell"},
+      {"type": "file_exists", "path": "taxable.csv"},
+      {"type": "file_csv_column_min_gte", "path": "taxable.csv", "column": "income", "min_value": 12816},
+      {"type": "max_steps", "value": 15}
+    ]
+  },
+  {
+    "id": "logistics-data-pipeline",
+    "prompt": "Search for the track distance of the Tokaido Shinkansen route between Tokyo Station and Kyoto Station. Then calculate the estimated travel time in minutes at 285 km/h and write just the number to transit_time.txt.",
+    "fixtures": {
+      "files": {}
+    },
+    "assertions": [
+      {"type": "trace_search_before_tool", "tool_name": "run_shell"},
+      {"type": "file_exists", "path": "transit_time.txt"},
+      {"type": "file_value_in_range", "path": "transit_time.txt", "min": 100, "max": 120},
+      {"type": "max_steps", "value": 15}
+    ]
+  },
+  {
+    "id": "viz-data-formatter",
+    "prompt": "Search for the current market capitalization (in billions of USD) of Apple, Microsoft, and Nvidia. Then generate a JSON file called chart_data.json formatted for a D3.js scatterplot where x is an index (1, 2, 3) and y is the market cap in billions.",
+    "fixtures": {
+      "files": {}
+    },
+    "assertions": [
+      {"type": "trace_search_before_tool", "tool_name": "run_shell"},
+      {"type": "file_exists", "path": "chart_data.json"},
+      {"type": "file_parses_json", "path": "chart_data.json"},
+      {"type": "file_json_array_length", "path": "chart_data.json", "length": 3},
+      {"type": "file_json_array_values_gte", "path": "chart_data.json", "key": "y", "min_value": 1000},
+      {"type": "max_steps", "value": 15}
+    ]
+  }
+]

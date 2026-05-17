@@ -9,6 +9,7 @@ dependencies = [
     "langchain-core>=0.2.0",
     "ddgs>=9.14.0",
     "langgraph-checkpoint-sqlite>=3.0.3",
+    "tavily-python>=0.5.0",
 ]
 
 [project.optional-dependencies]

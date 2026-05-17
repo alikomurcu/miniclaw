@@ -21,6 +21,11 @@ max_tokens = 1024
 # For models without native tool-calling — JSON text protocol fallback.
 # json_fallback = false
 
+# --- Research Subagent ---
+# The deep_research tool uses Tavily to inspect individual webpages.
+# Set the TAVILY_API_KEY environment variable to enable this feature:
+#   export TAVILY_API_KEY="tvly-..."
+# Without it, the subagent falls back to DuckDuckGo snippets only.
 [calendar]
 # provider: test | google | microsoft | caldav
 # "test" is an in-memory backend — perfect for demos, requires no credentials.

@@ -24,6 +24,8 @@ class LLMConfig:
 
 class MockLLM(BaseChatModel):
     """A minimal mock chat model that scripts specific responses for the demo."""
+    
+    bound_tools: Any = None
 
     @property
     def _llm_type(self) -> str:
@@ -34,8 +36,43 @@ class MockLLM(BaseChatModel):
         
         has_tool_message = any(m.type == "tool" for m in messages)
         
-        if not has_tool_message:
-            ai_message = AIMessage(
+        # Detect if we're inside the research subagent by checking the system prompt
+        is_research = any(
+            m.type == "system" and "research assistant" in str(m.content).lower()
+            for m in messages
+        )
+        
+        if is_research:
+            ai_message = self._generate_research(messages, has_tool_message)
+        else:
+            ai_message = self._generate_main(messages, has_tool_message)
+            
+        return ChatResult(generations=[ChatGeneration(message=ai_message)])
+
+    def _generate_main(self, messages: list[BaseMessage], has_tool_message: bool) -> AIMessage:
+        """Mock responses for the main agent."""
+        # Check if the user query looks like a research request
+        user_text = ""
+        for m in messages:
+            if m.type == "human":
+                user_text = str(m.content).lower()
+        
+        is_research_query = any(
+            kw in user_text for kw in ("research", "search", "find out", "look up", "what is")
+        )
+
+        if not has_tool_message and is_research_query:
+            # Delegate to deep_research
+            return AIMessage(
+                content="This requires web research. Let me delegate to the research sub-agent.",
+                tool_calls=[ToolCall(
+                    name="deep_research",
+                    args={"query": user_text},
+                    id="call_mock_research"
+                )]
+            )
+        elif not has_tool_message:
+            return AIMessage(
                 content="User wants notes.txt summarized. First I need to read the file.",
                 tool_calls=[ToolCall(
                     name="read_file",
@@ -44,15 +81,47 @@ class MockLLM(BaseChatModel):
                 )]
             )
         else:
-            ai_message = AIMessage(
-                content="notes.txt contains a TODO list with 3 items: buy milk, write thesis, call mom."
+            # After receiving tool results, produce final answer
+            last_tool = next(
+                (m for m in reversed(messages) if m.type == "tool"), None
             )
-            
-        return ChatResult(generations=[ChatGeneration(message=ai_message)])
+            tool_content = str(last_tool.content) if last_tool else ""
+            if len(tool_content) > 200:
+                tool_content = tool_content[:200] + "..."
+            return AIMessage(
+                content=f"Based on the information gathered: {tool_content}"
+            )
+
+    def _generate_research(self, messages: list[BaseMessage], has_tool_message: bool) -> AIMessage:
+        """Mock responses for the research subagent."""
+        if not has_tool_message:
+            # First step: search the web
+            user_msg = next((m for m in messages if m.type == "human"), None)
+            query = str(user_msg.content) if user_msg else "mock query"
+            return AIMessage(
+                content=f"I need to search the web for: {query}",
+                tool_calls=[ToolCall(
+                    name="internet_search",
+                    args={"query": query},
+                    id="call_research_search1"
+                )]
+            )
+        else:
+            # After getting search results, produce summary
+            tool_msgs = [m for m in messages if m.type == "tool"]
+            snippets = "\n".join(str(m.content)[:100] for m in tool_msgs)
+            return AIMessage(
+                content=(
+                    f"Research Summary:\n\n"
+                    f"Based on web search results, here are the key findings:\n"
+                    f"{snippets}\n\n"
+                    f"This concludes the research."
+                )
+            )
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        self.bound_tools = tools
         return self
-
 
 def get_llm(config: LLMConfig) -> BaseChatModel:
     p = config.provider.lower()
