@@ -97,7 +97,7 @@ def _make_deep_research_tool(llm: BaseChatModel, trace_writer: 'TraceWriter | No
 
 
 class ToolRegistry:
-    def __init__(self) -> None:
+    def __init__(self, llm: BaseChatModel | None = None, trace_writer: 'TraceWriter | None' = None) -> None:
         from .calendar_tools import (
             calendar_create_event,
             calendar_update_event,
