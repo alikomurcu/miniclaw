@@ -10,7 +10,7 @@ import json
 import pathlib
 import sys
 import uuid
-from typing import Any, Annotated, TypedDict
+from typing import Any, Annotated, TYPE_CHECKING, TypedDict
 
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
@@ -25,6 +25,9 @@ from .memory import long_term
 from .memory.short_term import SUMMARY_TAG, compact_messages, needs_compaction, token_estimate
 from .memory.trace import TraceStep, derive_trace
 from .tools.registry import ToolError, ToolRegistry, default_registry
+
+if TYPE_CHECKING:
+    from miniclaw.trace import TraceWriter
 
 
 DENIED_OBSERVATION = "[denied by user — the human did not approve this tool call]"
@@ -46,14 +49,18 @@ class Engine:
         self,
         llm: BaseChatModel | None = None,
         tools: ToolRegistry | None = None,
-        max_steps: int = 10,
+        max_steps: int = 30,
         system_prompt: str | None = None,
         checkpointer: Any = None,
         compact_threshold_tokens: int = 8000,
         compact_keep_last: int = 6,
+        trace_writer: "TraceWriter | None" = None,
     ) -> None:
         self.llm = llm or MockLLM()
-        self.tools = tools or default_registry()
+        self.trace_writer = trace_writer
+        self.tools = tools or default_registry(
+            llm=self.llm, trace_writer=self.trace_writer
+        )
         self.max_steps = max_steps
         self.system_prompt = system_prompt or (
             "You are Mini Open-Claw, a careful agent. Reason step-by-step, "
@@ -64,6 +71,7 @@ class Engine:
         self.checkpointer = checkpointer or MemorySaver()
         self.compact_threshold_tokens = compact_threshold_tokens
         self.compact_keep_last = compact_keep_last
+        self.system_prompt_compiled = self._build_system_content()
         self.graph = self._build_graph()
         self.thread_id = self._new_thread_id()
         self._initialized = False
@@ -72,6 +80,21 @@ class Engine:
     @staticmethod
     def _new_thread_id() -> str:
         return f"session-{uuid.uuid4().hex[:8]}"
+
+    def get_mermaid(self, xray: bool = True) -> str:
+        """Return the Mermaid diagram source for the full graph architecture."""
+        main_graph = self.graph.get_graph(xray=xray).draw_mermaid()
+        try:
+            from miniclaw.research import build_research_graph
+            research_graph = build_research_graph(self.llm).get_graph(xray=xray).draw_mermaid()
+            return (
+                "### Main Agent Graph\n\n"
+                f"{main_graph}\n\n"
+                "### Deep Research Subagent Graph (Called via `deep_research` tool)\n\n"
+                f"{research_graph}"
+            )
+        except Exception:
+            return "### Main Agent Graph\n\n" + main_graph
 
     def reset_session(self) -> str:
         self.thread_id = self._new_thread_id()

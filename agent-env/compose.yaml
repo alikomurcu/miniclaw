@@ -1,0 +1,109 @@
+name: langgraph-agent-env
+
+services:
+  prepare-host:
+    image: alpine:latest
+    user: "0:0"
+    working_dir: /host
+    command:
+      - /bin/sh
+      - -ceu
+      - |
+        mkdir -p /host/config
+
+        if [ ! -s /host/config/settings.yaml ]; then
+          cat > /host/config/settings.yaml <<'YAML'
+        # Global agent settings.
+        # Root-writable, everyone-readable.
+        # Do not put secrets here.
+
+        agent:
+          name: langgraph-main-agent
+          subagent_root: /srv/myagent/subagents
+          log_dir: /srv/myagent/logs
+        YAML
+        fi
+
+        chown root:root /host/config/settings.yaml || true
+        chmod 0644 /host/config/settings.yaml
+
+        echo "Prepared settings file:"
+        ls -l /host/config/settings.yaml
+
+    volumes:
+      - type: bind
+        source: ./config
+        target: /host/config
+
+    restart: "no"
+
+  setup-volumes:
+    image: alpine:latest
+    user: "0:0"
+    depends_on:
+      prepare-host:
+        condition: service_completed_successfully
+    command:
+      - /bin/sh
+      - -ceu
+      - |
+        mkdir -p /volumes/main-state
+        mkdir -p /volumes/subagent-workspaces
+        mkdir -p /volumes/logs
+
+        chown -R 10001:10001 /volumes/main-state
+        chown -R 10001:10001 /volumes/subagent-workspaces
+        chown -R 10001:10001 /volumes/logs
+
+        chmod 0750 /volumes/main-state
+        chmod 0750 /volumes/subagent-workspaces
+        chmod 0750 /volumes/logs
+
+        echo "Prepared named volumes."
+    volumes:
+      - main_state:/volumes/main-state
+      - subagent_workspaces:/volumes/subagent-workspaces
+      - agent_logs:/volumes/logs
+    restart: "no"
+
+  agent:
+    build:
+      context: ..
+      dockerfile: agent-env/Dockerfile.runtime
+    image: langgraph-agent-env/miniclaw:latest
+    depends_on:
+      prepare-host:
+        condition: service_completed_successfully
+      setup-volumes:
+        condition: service_completed_successfully
+    environment:
+      # Provider credentials — forwarded from the host shell / .env.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      # Agent runtime overrides (CLI flags still win).
+      MINICLAW_PROVIDER: ${MINICLAW_PROVIDER:-}
+      MINICLAW_MODEL: ${MINICLAW_MODEL:-}
+      MINICLAW_BASE_URL: ${MINICLAW_BASE_URL:-}
+    volumes:
+      # Project source — read/write so tools can edit files on the host.
+      - type: bind
+        source: ..
+        target: /srv/myagent/main
+      # Read-only global settings prepared by `prepare-host`.
+      - type: bind
+        source: ./config
+        target: /etc/myagent
+        read_only: true
+      # Persist sqlite session checkpoints across runs (sessions.py uses ~/.miniclaw).
+      - main_state:/home/myagent/.miniclaw
+      - subagent_workspaces:/srv/myagent/subagents
+      - agent_logs:/srv/myagent/logs
+    stdin_open: true
+    tty: true
+
+volumes:
+  main_state:
+  subagent_workspaces:
+  agent_logs:

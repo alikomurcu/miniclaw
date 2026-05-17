@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -17,3 +17,5 @@ traces/
 
 
 uv.lock
+/.claude/settings.local.json
+/.vs

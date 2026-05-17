@@ -17,6 +17,7 @@ from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
+from miniclaw.calendar import CalendarConfig, make_calendar_backend
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
 from miniclaw.repl_ui import (
@@ -35,6 +36,9 @@ from miniclaw.sessions import (
     prune_sessions,
     vacuum,
 )
+from miniclaw.tools import calendar_tools
+from miniclaw.tools.registry import default_registry
+from miniclaw.trace import TraceWriter
 
 try:
     import tomllib  # Python 3.11+
@@ -81,6 +85,19 @@ def load_config(cli_args: argparse.Namespace) -> LLMConfig:
     )
 
 
+def load_calendar_config() -> CalendarConfig:
+    """Read [calendar] from miniclaw.toml; defaults to the in-memory test backend."""
+    if not (CONFIG_PATH.exists() and tomllib is not None):
+        return CalendarConfig()
+    with CONFIG_PATH.open("rb") as f:
+        section = tomllib.load(f).get("calendar") or {}
+    if not section:
+        return CalendarConfig()
+    known = {f for f in CalendarConfig.__dataclass_fields__}  # type: ignore[attr-defined]
+    filtered = {k: v for k, v in section.items() if k in known}
+    return CalendarConfig(**filtered)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="miniclaw")
     p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | gemini | google | ollama")
@@ -112,6 +129,7 @@ def main() -> int:
         metavar="DAYS",
         help="delete sessions inactive for more than DAYS, then exit",
     )
+    p.add_argument("--graph", action="store_true", help="print the Mermaid graph of the architecture and exit")
     args = p.parse_args()
 
     if args.list_sessions:
@@ -156,8 +174,21 @@ def main() -> int:
         print(f"[miniclaw] failed to init LLM: {e}", file=sys.stderr)
         return 2
 
+    cal_cfg = load_calendar_config()
+    calendar_tools.configure(lambda: make_calendar_backend(cal_cfg))
+    print(f"[miniclaw] calendar={cal_cfg.provider}")
+
     checkpointer = open_checkpointer()
     engine = Engine(llm=llm, checkpointer=checkpointer)
+
+    # Wire a TraceWriter so the research subagent and other tools can log.
+    trace_writer = TraceWriter(session_id=engine.thread_id)
+    engine.trace_writer = trace_writer
+    engine.tools = default_registry(llm=engine.llm, trace_writer=trace_writer)
+
+    if args.graph:
+        print(engine.get_mermaid(xray=True))
+        return 0
 
     session_id: str | None = None
     if args.resume == "__pick__":
@@ -188,8 +219,6 @@ def main() -> int:
         provider=config.provider,
         model=config.model,
     )
-
-
 
 
 def _humanize_age(seconds: float) -> str:
@@ -360,6 +389,9 @@ def run_repl(
                 for tid in removed:
                     print(f"[pruned: {tid}]")
                 vacuum()
+            continue
+        if user_input == "/graph":
+            print(engine.get_mermaid(xray=True))
             continue
         if user_input == "/resume":
             chosen = pick_session(engine)

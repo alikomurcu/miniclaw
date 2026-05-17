@@ -20,3 +20,33 @@ max_tokens = 1024
 
 # For models without native tool-calling — JSON text protocol fallback.
 # json_fallback = false
+
+# --- Research Subagent ---
+# The deep_research tool uses Tavily to inspect individual webpages.
+# Set the TAVILY_API_KEY environment variable to enable this feature:
+#   export TAVILY_API_KEY="tvly-..."
+# Without it, the subagent falls back to DuckDuckGo snippets only.
+[calendar]
+# provider: test | google | microsoft | caldav
+# "test" is an in-memory backend — perfect for demos, requires no credentials.
+provider = "test"
+
+# --- Google Calendar ---
+# provider = "google"
+# credentials_file = "~/.miniclaw/google-token.json"   # OAuth2 token JSON
+# calendar_id = "primary"
+# timezone = "Europe/Sofia"
+
+# --- Microsoft Graph (Outlook / Office 365) ---
+# provider = "microsoft"
+# client_id = "00000000-0000-0000-0000-000000000000"
+# tenant_id = "common"
+# api_key_env = "CALENDAR_SECRET"                       # env var with the client secret
+# credentials_file = "~/.miniclaw/ms-token.json"        # optional token cache
+
+# --- CalDAV (iCloud, Fastmail, Nextcloud, Radicale, Baikal, ...) ---
+# provider = "caldav"
+# caldav_url = "https://nextcloud.example.com/remote.php/dav/"
+# username = "alice"
+# api_key_env = "CALENDAR_SECRET"                       # env var with the password
+# calendar_id = "personal"                              # leave default for first calendar

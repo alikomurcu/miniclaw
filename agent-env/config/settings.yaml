@@ -1,0 +1,8 @@
+# Global agent settings.
+# Root-writable, everyone-readable.
+# Do not put secrets here.
+
+agent:
+  name: langgraph-main-agent
+  subagent_root: /srv/myagent/subagents
+  log_dir: /srv/myagent/logs
