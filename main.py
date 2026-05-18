@@ -12,15 +12,32 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import HumanMessage
 
 from miniclaw.calendar import CalendarConfig, make_calendar_backend
 from miniclaw.engine import Engine
 from miniclaw.llm import LLMConfig, get_llm
-from miniclaw.sessions import open_checkpointer, list_sessions
+from miniclaw.repl_ui import (
+    format_toolbar,
+    help_text,
+    make_session,
+    print_session_panel,
+    print_welcome,
+    read_input,
+)
+from miniclaw.sessions import (
+    delete_session,
+    list_session_infos,
+    list_sessions,
+    open_checkpointer,
+    prune_sessions,
+    vacuum,
+)
 from miniclaw.tools import calendar_tools
+from miniclaw.tools.registry import default_registry
 from miniclaw.trace import TraceWriter
 
 try:
@@ -81,139 +98,9 @@ def load_calendar_config() -> CalendarConfig:
     return CalendarConfig(**filtered)
 
 
-def render_prompt(tool_name: str, tool_input: dict, side_effect: bool) -> str:
-    import json
-    tag = "WRITE" if side_effect else "READ"
-    banner = "=" * 60
-    pretty = json.dumps(tool_input, indent=2, ensure_ascii=False)
-    return (
-        f"\n{banner}\n"
-        f"[permission] tool={tool_name}  type={tag}\n"
-        f"input:\n{pretty}\n"
-        f"{banner}\n"
-        f"Approve? [y]es / [a]ll-this-session / [n]o: "
-    )
-
-
-def run_interaction(engine: Engine, task: str | None, auto_yes: bool, session_allowed: set) -> str:
-    from langgraph.types import Command
-    config = {"configurable": {"thread_id": engine.thread_id}}
-    
-    if task is not None:
-        if not engine._initialized:
-            state = {
-                "messages": [
-                    SystemMessage(content=engine.system_prompt_compiled),
-                    HumanMessage(content=task),
-                ],
-                "step_count": 0,
-            }
-            engine._initialized = True
-            stream = engine.graph.stream(state, config, stream_mode="updates")
-        else:
-            stream = engine.graph.stream({"messages": [HumanMessage(content=task)]}, config, stream_mode="updates")
-    else:
-        stream = engine.graph.stream(None, config, stream_mode="updates")
-
-    while True:
-        try:
-            for event in stream:
-                if "__interrupt__" in event:
-                    interrupt_data = event["__interrupt__"][0].value
-                    tc_name = interrupt_data["tool"]
-                    tc_args = interrupt_data["args"]
-                    
-                    if auto_yes or tc_name in session_allowed:
-                        decision = "y"
-                        if engine.trace_writer:
-                            engine.trace_writer.log_step(
-                                agent_name="main",
-                                step=engine.graph.get_state(config).values.get("step_count", 0) - 1,
-                                tool_name=tc_name,
-                                permission_decision="allow (auto)"
-                            )
-                    else:
-                        side_effect = engine.tools.side_effect(tc_name)
-                        prompt = render_prompt(tc_name, tc_args, side_effect)
-                        sys.stdout.write(prompt)
-                        sys.stdout.flush()
-                        decision = sys.stdin.readline().strip().lower()
-                        if decision in ("a", "all", "always", "s", "session"):
-                            session_allowed.add(tc_name)
-                            decision = "y"
-                        
-                        if engine.trace_writer:
-                            engine.trace_writer.log_step(
-                                agent_name="main",
-                                step=engine.graph.get_state(config).values.get("step_count", 0) - 1,
-                                tool_name=tc_name,
-                                permission_decision="allow" if decision == "y" else "deny"
-                            )
-                    
-                    stream = engine.graph.stream(Command(resume=decision), config, stream_mode="updates")
-                    break 
-                
-                elif "reason" in event:
-                    msg = event["reason"]["messages"][0]
-                    step = event["reason"].get("step_count", 0) - 1
-                    
-                    if engine.trace_writer and msg.content:
-                        engine.trace_writer.log_step(agent_name="main", step=step, thought=str(msg.content))
-                        
-                    if msg.content:
-                        print(f"\n[step {step}] THOUGHT: {msg.content}")
-                    
-                    if getattr(msg, "tool_calls", None):
-                        for tc in msg.tool_calls:
-                            print(f"[step {step}] PROPOSE: {tc['name']}({tc['args']})")
-                            if engine.trace_writer:
-                                engine.trace_writer.log_step(
-                                    agent_name="main",
-                                    step=step,
-                                    tool_name=tc["name"],
-                                    tool_input=tc["args"]
-                                )
-                    else:
-                        print(f"[step {step}] FINAL: {msg.content}")
-                        if engine.trace_writer:
-                            engine.trace_writer.log_step(agent_name="main", step=step, final_answer=str(msg.content))
-                        
-                elif "act" in event:
-                    msg = event["act"]["messages"][0]
-                    state = engine.graph.get_state(config).values
-                    step = state.get("step_count", 0) - 1
-                    
-                    if msg.status == "error":
-                        print(f"[step {step}] DECISION: deny")
-                    else:
-                        print(f"[step {step}] DECISION: allow")
-                    print(f"[step {step}] OBSERVE: {msg.content!r}")
-                    
-                    if engine.trace_writer:
-                        engine.trace_writer.log_step(
-                            agent_name="main",
-                            step=step,
-                            observation=str(msg.content)
-                        )
-                        
-                elif "compact" in event:
-                    print("\n[compacting history...]")
-            else:
-                break
-        except Exception as e:
-            print(f"[error] {e}")
-            break
-            
-    state = engine.graph.get_state(config).values
-    messages = state.get("messages", [])
-    if messages and isinstance(messages[-1], AIMessage) and not getattr(messages[-1], "tool_calls", None):
-        return str(messages[-1].content)
-    return "(halted)"
-
-
 def main() -> int:
     p = argparse.ArgumentParser(prog="miniclaw")
-    p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | ollama")
+    p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | gemini | google | ollama")
     p.add_argument("--model", help="model id (provider-specific)")
     p.add_argument("--base-url", dest="base_url", help="override endpoint (openai_compat/ollama)")
     p.add_argument(
@@ -235,16 +122,47 @@ def main() -> int:
         help="resume a session: --resume picks interactively, --resume <id> resumes that id",
     )
     p.add_argument("--list-sessions", action="store_true", help="list known session ids and exit")
+    p.add_argument("--delete-session", metavar="ID", help="delete one session and exit")
+    p.add_argument(
+        "--prune-older-than",
+        type=float,
+        metavar="DAYS",
+        help="delete sessions inactive for more than DAYS, then exit",
+    )
     p.add_argument("--graph", action="store_true", help="print the Mermaid graph of the architecture and exit")
     args = p.parse_args()
 
     if args.list_sessions:
-        sessions = list_sessions()
-        if not sessions:
+        infos = list_session_infos()
+        if not infos:
             print("(no sessions yet)")
         else:
-            for s in sessions:
-                print(s)
+            now = time.time()
+            for info in infos:
+                age = (
+                    "never"
+                    if info.last_active == 0
+                    else _humanize_age(now - info.last_active)
+                )
+                print(f"{info.thread_id}  last_active={age}")
+        return 0
+
+    if args.delete_session:
+        removed = delete_session(args.delete_session)
+        print(
+            f"[deleted: {args.delete_session}]" if removed
+            else f"[no such session: {args.delete_session}]"
+        )
+        return 0 if removed else 1
+
+    if args.prune_older_than is not None:
+        removed = prune_sessions(args.prune_older_than)
+        if not removed:
+            print(f"[nothing to prune older than {args.prune_older_than} day(s)]")
+        else:
+            for tid in removed:
+                print(f"[pruned: {tid}]")
+            vacuum()
         return 0
 
     config = load_config(args)
@@ -262,18 +180,15 @@ def main() -> int:
 
     checkpointer = open_checkpointer()
     engine = Engine(llm=llm, checkpointer=checkpointer)
-    
-    # Instantiate TraceWriter and wire it up
+
+    # Wire a TraceWriter so the research subagent and other tools can log.
     trace_writer = TraceWriter(session_id=engine.thread_id)
     engine.trace_writer = trace_writer
-    from miniclaw.tools.registry import default_registry
     engine.tools = default_registry(llm=engine.llm, trace_writer=trace_writer)
 
     if args.graph:
         print(engine.get_mermaid(xray=True))
         return 0
-
-    session_allowed: set[str] = set()
 
     session_id: str | None = None
     if args.resume == "__pick__":
@@ -286,43 +201,34 @@ def main() -> int:
     if session_id:
         had_state = engine.resume_session(session_id)
         print(f"[{'resumed' if had_state else 'new session id'}: {session_id}]")
-        
-        # In case we resume inside an interrupt, we can just run without task
-        if had_state:
-            state = engine.graph.get_state({"configurable": {"thread_id": engine.thread_id}})
-            if state.next:
-                run_interaction(engine, None, args.yes, session_allowed)
 
     if args.task is not None:
-        if not session_id:
-            engine.reset_session()
-            trace_writer = TraceWriter(session_id=engine.thread_id)
-            engine.trace_writer = trace_writer
-            engine.tools = default_registry(llm=engine.llm, trace_writer=trace_writer)
-        
-        final_answer = run_interaction(engine, args.task, args.yes, session_allowed)
-        
-        # trace steps by inspecting history
-        state = engine.graph.get_state({"configurable": {"thread_id": engine.thread_id}})
-        steps = state.values.get("step_count", 0)
-        
+        if session_id:
+            result = engine.chat(args.task, auto_yes=args.yes)
+        else:
+            result = engine.run(args.task, auto_yes=args.yes)
         print("\n=== RESULT ===")
-        print(final_answer)
-        print(f"({steps} steps)")
+        print(result.final_answer)
+        print(f"({len(result.trace)} steps)")
         print(f"[session: {engine.thread_id}]")
         return 0
 
-    return run_repl(engine, auto_yes=args.yes, session_allowed=session_allowed)
+    return run_repl(
+        engine,
+        auto_yes=args.yes,
+        provider=config.provider,
+        model=config.model,
+    )
 
 
-HELP_TEXT = (
-    "/help            — this message\n"
-    "/new             — start a new session (clears history)\n"
-    "/session         — show current session id\n"
-    "/resume          — pick a saved session to switch to\n"
-    "/graph           — print the Mermaid architecture diagram\n"
-    "/exit, /quit     — leave"
-)
+def _humanize_age(seconds: float) -> str:
+    if seconds < 60:
+        return f"{int(seconds)}s ago"
+    if seconds < 3600:
+        return f"{int(seconds / 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds / 3600)}h ago"
+    return f"{int(seconds / 86400)}d ago"
 
 
 def _session_preview(engine: Engine, thread_id: str) -> str:
@@ -339,19 +245,28 @@ def _session_preview(engine: Engine, thread_id: str) -> str:
     return text[:60] + ("…" if len(text) > 60 else "")
 
 
-def pick_session(engine: Engine) -> str | None:
-    sessions = list_sessions()
+def pick_session(
+    engine: Engine,
+    purpose: str = "resume",
+    exclude: set[str] | None = None,
+) -> str | None:
+    """Numbered picker. `purpose` shows in the empty-state and prompt."""
+    exclude = exclude or set()
+    sessions = [s for s in list_sessions() if s not in exclude]
     if not sessions:
-        print("(no sessions to resume)")
+        print(f"(no sessions to {purpose})")
         return None
     print("Sessions:")
     for i, sid in enumerate(sessions, 1):
         preview = _session_preview(engine, sid)
+        marker = " (current)" if sid == engine.thread_id else ""
         suffix = f"  — {preview}" if preview else ""
-        print(f"  [{i}] {sid}{suffix}")
+        print(f"  [{i}] {sid}{marker}{suffix}")
     while True:
         try:
-            raw = input(f"Select [1-{len(sessions)}] (q to cancel): ").strip().lower()
+            raw = input(
+                f"{purpose.capitalize()} which? [1-{len(sessions)}] (q to cancel): "
+            ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return None
@@ -364,11 +279,25 @@ def pick_session(engine: Engine) -> str | None:
         print("invalid selection")
 
 
-def run_repl(engine: Engine, auto_yes: bool, session_allowed: set) -> int:
-    print(f"[miniclaw chat] session={engine.thread_id}  (/help for commands)")
+def run_repl(
+    engine: Engine,
+    auto_yes: bool,
+    provider: str = "",
+    model: str | None = None,
+) -> int:
+    print_welcome(engine.thread_id, provider=provider, model=model)
+
+    def _toolbar():
+        try:
+            return format_toolbar({**engine.memory_stats(),
+                                   "steps": len(engine.get_trace())})
+        except Exception:
+            return [("class:bottom-toolbar.label", " (stats unavailable) ")]
+
+    session = make_session(bottom_toolbar=_toolbar)
     while True:
         try:
-            user_input = input("\n> ").strip()
+            user_input = read_input(session).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -378,15 +307,88 @@ def run_repl(engine: Engine, auto_yes: bool, session_allowed: set) -> int:
         if user_input in ("/exit", "/quit"):
             return 0
         if user_input == "/help":
-            print(HELP_TEXT)
+            print(help_text())
             continue
         if user_input == "/new":
             tid = engine.reset_session()
-            session_allowed.clear()
             print(f"[new session: {tid}]")
             continue
         if user_input == "/session":
-            print(f"[session: {engine.thread_id}]")
+            print_session_panel(
+                engine.session_details(),
+                provider=provider,
+                model=model,
+            )
+            continue
+        if user_input == "/mem":
+            s = engine.memory_stats()
+            steps = len(engine.get_trace())
+            print(
+                f"[mem]"
+                f"  ~{s['tokens_est']} tokens"
+                f"  msgs={s['messages']}"
+                f"  steps={steps}"
+                f"  compactions={s['compactions']}"
+                f"  (threshold >{s['compact_threshold']})\n"
+                f"      AGENTS.md={s['agents_md_bytes']}B"
+                f"  skills={s['skills']}"
+            )
+            continue
+        if user_input == "/compact":
+            report = engine.force_compact()
+            if report.get("removed"):
+                print(
+                    f"[compact] {report['removed']} messages dropped, "
+                    f"summary={report['summary_chars']}B, "
+                    f"~{report['tokens_before']} -> ~{report['tokens_after']} tokens"
+                )
+            else:
+                reason = report.get("reason", "no change")
+                print(f"[compact] {reason}")
+            continue
+        if user_input.startswith("/delete"):
+            parts = user_input.split(maxsplit=1)
+            target = parts[1].strip() if len(parts) == 2 else None
+            if target is None:
+                target = pick_session(
+                    engine, purpose="delete", exclude={engine.thread_id}
+                )
+                if target is None:
+                    print("[delete cancelled]")
+                    continue
+            if target == engine.thread_id:
+                print("[refusing to delete the active session — switch first]")
+                continue
+            try:
+                confirm = input(f"Delete '{target}'? [y/N]: ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print("\n[delete cancelled]")
+                continue
+            if confirm not in ("y", "yes"):
+                print("[delete cancelled]")
+                continue
+            print(
+                f"[deleted: {target}]" if delete_session(target)
+                else f"[no such session: {target}]"
+            )
+            continue
+        if user_input.startswith("/prune"):
+            parts = user_input.split(maxsplit=1)
+            if len(parts) != 2:
+                print("[usage: /prune <days>]")
+                continue
+            try:
+                days = float(parts[1])
+            except ValueError:
+                print("[usage: /prune <days>]")
+                continue
+            removed = prune_sessions(days)
+            if not removed:
+                print(f"[nothing to prune older than {days} day(s)]")
+            else:
+                for tid in removed:
+                    print(f"[pruned: {tid}]")
+                vacuum()
             continue
         if user_input == "/graph":
             print(engine.get_mermaid(xray=True))
@@ -397,24 +399,19 @@ def run_repl(engine: Engine, auto_yes: bool, session_allowed: set) -> int:
                 print("[resume cancelled]")
             else:
                 had_state = engine.resume_session(chosen)
-                session_allowed.clear()
                 print(f"[{'resumed' if had_state else 'switched to new id'}: {chosen}]")
-                if had_state:
-                    state = engine.graph.get_state({"configurable": {"thread_id": engine.thread_id}})
-                    if state.next:
-                        run_interaction(engine, None, auto_yes, session_allowed)
             continue
         if user_input.startswith("/"):
             print(f"[unknown command: {user_input} — try /help]")
             continue
 
         try:
-            final_answer = run_interaction(engine, user_input, auto_yes, session_allowed)
+            result = engine.chat(user_input, auto_yes=auto_yes)
         except Exception as e:
             print(f"[error] {e}", file=sys.stderr)
             continue
 
-        print(f"\n=== ASSISTANT ===\n{final_answer}")
+        print(f"\n=== ASSISTANT ===\n{result.final_answer}")
 
 
 if __name__ == "__main__":

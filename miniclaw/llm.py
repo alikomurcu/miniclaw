@@ -153,6 +153,26 @@ def get_llm(config: LLMConfig) -> BaseChatModel:
             max_output_tokens=config.max_tokens,
         )
 
+    if p == "gemini":
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+        except ImportError:
+            raise ImportError(
+                "Please install langchain-google-genai to use the gemini provider "
+                "(uses a plain Gemini API key from aistudio.google.com)."
+            )
+        if not api_key:
+            raise RuntimeError(
+                f"gemini provider needs an API key; set api_key_env in "
+                f"miniclaw.toml (e.g. GOOGLE_API_KEY) and export it"
+            )
+        return ChatGoogleGenerativeAI(
+            model=config.model or "gemini-2.5-flash",
+            temperature=config.temperature,
+            max_output_tokens=config.max_tokens,
+            google_api_key=api_key,
+        )
+
     if p == "ollama":
         try:
             from langchain_ollama import ChatOllama

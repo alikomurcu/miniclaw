@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from miniclaw.trace import TraceWriter
 
+from .. import skills as _skills
+from ..memory import long_term
+
 
 class ToolError(Exception):
     pass
@@ -78,6 +81,54 @@ def think(thought: str) -> str:
     return thought
 
 
+@tool
+def remember(note: str, section: str = "Facts") -> str:
+    """Persist a short note to AGENTS.md so future sessions can read it.
+
+    Use for: durable facts about the project, user identity/preferences,
+    decisions, and open questions. Do NOT use for ephemeral state from
+    the current task. Valid sections: "Facts" (default), "Open Questions".
+    Avoid writing to "Preferences" — that's human-curated.
+    """
+    try:
+        return long_term.append_note(note=note, section=section)
+    except Exception as e:
+        raise ToolError(f"remember failed: {e}")
+
+
+@tool
+def load_skill(name: str) -> str:
+    """Fetch the full body of a skill/playbook by name.
+
+    The system prompt lists available skills with a one-line description.
+    Call this when a task matches one of those descriptions and you need
+    the full procedure. The returned text is authoritative guidance for
+    how to proceed.
+    """
+    try:
+        return _skills.load_body(name)
+    except KeyError as e:
+        raise ToolError(str(e))
+    except Exception as e:
+        raise ToolError(f"load_skill failed: {e}")
+
+
+@tool
+def forget(pattern: str, section: str = "") -> str:
+    """Remove lines from AGENTS.md whose text contains `pattern` (case-insensitive).
+
+    Limit to a specific section by passing its name; leave empty to search
+    all sections. Use when a stored fact becomes wrong or obsolete.
+    """
+    try:
+        return long_term.forget_matching(
+            pattern=pattern,
+            section=section or None,
+        )
+    except Exception as e:
+        raise ToolError(f"forget failed: {e}")
+
+
 def _make_deep_research_tool(llm: BaseChatModel, trace_writer: 'TraceWriter | None' = None) -> BaseTool:
     """Create a deep_research tool backed by the research subagent graph."""
     from miniclaw.research import build_research_graph, run_research
@@ -110,6 +161,9 @@ class ToolRegistry:
             run_shell,
             internet_search,
             think,
+            remember,
+            forget,
+            load_skill,
             calendar_create_event,
             calendar_update_event,
             calendar_delete_event,
@@ -120,6 +174,9 @@ class ToolRegistry:
             "run_shell": True,
             "internet_search": False,
             "think": False,
+            "remember": True,
+            "forget": True,
+            "load_skill": False,
             "calendar_create_event": True,
             "calendar_update_event": True,
             "calendar_delete_event": True,
