@@ -33,6 +33,28 @@ if TYPE_CHECKING:
 DENIED_OBSERVATION = "[denied by user — the human did not approve this tool call]"
 
 
+def _content_to_text(content: Any) -> str:
+    """Flatten a message's `content` to plain text.
+
+    Some providers (e.g. Gemini) return `content` as a list of blocks —
+    dicts carrying `text` plus metadata like a thinking `signature`. Stringify
+    those into just their text; drop non-text (thinking) blocks.
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") in (None, "text"):
+                text = block.get("text")
+                if text:
+                    parts.append(str(text))
+        return "".join(parts)
+    return str(content)
+
+
 @dataclass
 class RunResult:
     final_answer: str
@@ -410,6 +432,6 @@ class Engine:
         trace = derive_trace(messages)
 
         if isinstance(last_message, AIMessage) and not getattr(last_message, "tool_calls", None):
-            return RunResult(final_answer=str(last_message.content), trace=trace)
+            return RunResult(final_answer=_content_to_text(last_message.content), trace=trace)
 
         return RunResult(final_answer="(halted: max_steps reached)", trace=trace)

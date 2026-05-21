@@ -36,6 +36,7 @@ from miniclaw.sessions import (
     prune_sessions,
     vacuum,
 )
+from miniclaw.telegram_bot import TelegramConfig, run_telegram_bot
 from miniclaw.tools import calendar_tools
 from miniclaw.tools.registry import default_registry
 from miniclaw.trace import TraceWriter
@@ -98,6 +99,19 @@ def load_calendar_config() -> CalendarConfig:
     return CalendarConfig(**filtered)
 
 
+def load_telegram_config() -> TelegramConfig:
+    """Read [telegram] from miniclaw.toml. Returns an empty (disabled) config
+    if the section is absent or incomplete."""
+    if not (CONFIG_PATH.exists() and tomllib is not None):
+        return TelegramConfig()
+    with CONFIG_PATH.open("rb") as f:
+        section = tomllib.load(f).get("telegram") or {}
+    return TelegramConfig(
+        bot_token=str(section.get("bot_token", "")),
+        allowed_user_id=int(section.get("allowed_user_id", 0) or 0),
+    )
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="miniclaw")
     p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | gemini | google | ollama")
@@ -130,6 +144,7 @@ def main() -> int:
         help="delete sessions inactive for more than DAYS, then exit",
     )
     p.add_argument("--graph", action="store_true", help="print the Mermaid graph of the architecture and exit")
+    p.add_argument("--telegram", action="store_true", help="run as a Telegram bot (see [telegram] in miniclaw.toml)")
     args = p.parse_args()
 
     if args.list_sessions:
@@ -189,6 +204,17 @@ def main() -> int:
     if args.graph:
         print(engine.get_mermaid(xray=True))
         return 0
+
+    if args.telegram:
+        tg_cfg = load_telegram_config()
+        if not tg_cfg.enabled:
+            print(
+                "[telegram] missing bot_token or allowed_user_id in the "
+                "[telegram] section of miniclaw.toml",
+                file=sys.stderr,
+            )
+            return 2
+        return run_telegram_bot(engine, tg_cfg)
 
     session_id: str | None = None
     if args.resume == "__pick__":
