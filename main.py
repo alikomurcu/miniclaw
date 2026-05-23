@@ -36,6 +36,12 @@ from miniclaw.sessions import (
     prune_sessions,
     vacuum,
 )
+from miniclaw.telegram_bot import (
+    TelegramConfig,
+    load_telegram_config,
+    run_telegram_bot,
+    send_notification,
+)
 from miniclaw.tools import calendar_tools
 from miniclaw.tools.registry import default_registry
 from miniclaw.trace import TraceWriter
@@ -130,6 +136,8 @@ def main() -> int:
         help="delete sessions inactive for more than DAYS, then exit",
     )
     p.add_argument("--graph", action="store_true", help="print the Mermaid graph of the architecture and exit")
+    p.add_argument("--telegram", action="store_true", help="run as a Telegram bot (see [telegram] in miniclaw.toml)")
+    p.add_argument("--notify", metavar="TEXT", help="send TEXT to allowed_user_id via Telegram and exit")
     args = p.parse_args()
 
     if args.list_sessions:
@@ -154,6 +162,9 @@ def main() -> int:
             else f"[no such session: {args.delete_session}]"
         )
         return 0 if removed else 1
+
+    if args.notify is not None:
+        return send_notification(args.notify)
 
     if args.prune_older_than is not None:
         removed = prune_sessions(args.prune_older_than)
@@ -189,6 +200,17 @@ def main() -> int:
     if args.graph:
         print(engine.get_mermaid(xray=True))
         return 0
+
+    if args.telegram:
+        tg_cfg = load_telegram_config()
+        if not tg_cfg.enabled:
+            print(
+                "[telegram] missing bot_token or allowed_user_id in the "
+                "[telegram] section of miniclaw.toml",
+                file=sys.stderr,
+            )
+            return 2
+        return run_telegram_bot(engine, tg_cfg)
 
     session_id: str | None = None
     if args.resume == "__pick__":

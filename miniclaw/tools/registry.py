@@ -114,6 +114,28 @@ def load_skill(name: str) -> str:
 
 
 @tool
+def notify_user(message: str) -> str:
+    """Push a message to the user via Telegram.
+
+    Use to proactively surface information outside the current turn — e.g.
+    when a long-running task finishes, or when an alert is worth pushing
+    even if the user isn't actively chatting. Requires the [telegram]
+    section configured in miniclaw.toml.
+    """
+    from miniclaw.telegram_bot import load_telegram_config, send_notification
+
+    cfg = load_telegram_config()
+    if not cfg.enabled:
+        raise ToolError(
+            "telegram is not configured — set [telegram] in miniclaw.toml"
+        )
+    rc = send_notification(message, cfg)
+    if rc != 0:
+        raise ToolError("telegram send failed (see server logs)")
+    return "notified"
+
+
+@tool
 def forget(pattern: str, section: str = "") -> str:
     """Remove lines from AGENTS.md whose text contains `pattern` (case-insensitive).
 
@@ -164,6 +186,7 @@ class ToolRegistry:
             remember,
             forget,
             load_skill,
+            notify_user,
             calendar_create_event,
             calendar_update_event,
             calendar_delete_event,
@@ -177,6 +200,7 @@ class ToolRegistry:
             "remember": True,
             "forget": True,
             "load_skill": False,
+            "notify_user": True,
             "calendar_create_event": True,
             "calendar_update_event": True,
             "calendar_delete_event": True,

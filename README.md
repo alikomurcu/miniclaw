@@ -65,11 +65,48 @@ uv run python main.py --provider ollama --model gemma4:26b --task "look at my ra
 
 ---
 
+## 💬 Telegram Bot
+
+Mini Open-Claw can run as a Telegram bot — a single-user frontend that talks to
+the same agent engine as the CLI. Conversations are persisted (they survive bot
+restarts), and only the final answer is sent back; step-by-step output stays on
+the server console.
+
+> ⚠️ **Single-user, auto-approve.** Every tool call is auto-approved over
+> Telegram — there is no permission gate yet. Only the configured
+> `allowed_user_id` is served; all other senders are ignored.
+
+**1. Create a bot.** Message [@BotFather](https://t.me/BotFather), send
+`/newbot`, follow the prompts, and copy the **bot token**.
+
+**2. Find your user id.** Message [@userinfobot](https://t.me/userinfobot) and
+copy your numeric **Id**.
+
+**3. Configure.** Add a `[telegram]` section to your `miniclaw.toml`:
+```toml
+[telegram]
+bot_token = "123456789:ABCdef..."
+allowed_user_id = 123456789
+```
+
+**4. Run it.**
+```bash
+uv run python main.py --telegram
+```
+
+Then open your bot in Telegram and send `/start`. Commands:
+
+- `/start` — greeting and status
+- `/new` — reset the conversation to a fresh session
+
+---
+
 ## 📁 Project Structure
 
 - `miniclaw/engine.py`: The core LangGraph state machine logic.
 - `miniclaw/tools/registry.py`: Definition of native `@tool` functions.
 - `miniclaw/llm.py`: Provider-agnostic LLM factory.
+- `miniclaw/telegram_bot.py`: Telegram bot frontend.
 - `.claude/skills/`: Markdown playbooks (Skills) that give the agent domain expertise.
 - `main.py`: CLI entrypoint.
 - `evals/`: Automated test suite and deterministic mocks.

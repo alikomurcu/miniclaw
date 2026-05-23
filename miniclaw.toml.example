@@ -50,3 +50,14 @@ provider = "test"
 # username = "alice"
 # api_key_env = "CALENDAR_SECRET"                       # env var with the password
 # calendar_id = "personal"                              # leave default for first calendar
+
+[telegram]
+# Run the agent as a Telegram bot:  python main.py --telegram
+# Single-user only. Every tool call is auto-approved — there is no
+# permission gate over Telegram yet, so keep allowed_user_id correct.
+
+# Bot token from @BotFather:
+# bot_token = "123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+
+# Your numeric Telegram user id (ask @userinfobot). Only this user is served.
+# allowed_user_id = 123456789

@@ -55,16 +55,18 @@ INK_HEADER   = _rgb(235, 234, 250)
 
 
 # ----------------------------- Fonts ----------------------------------------
-WIN_FONTS = Path("C:/Windows/Fonts")
+# Vendored DejaVu fonts (Bitstream Vera + public-domain additions) — see
+# docs/fonts/LICENSE. Free to redistribute; identical look across OSes.
+FONTS_DIR = Path(__file__).parent / "fonts"
 _FONT_FILES = {
-    "regular": ("MiniclawSans",       "arial.ttf"),
-    "bold":    ("MiniclawSans-Bold",  "arialbd.ttf"),
-    "italic":  ("MiniclawSans-Italic","ariali.ttf"),
-    "mono":    ("MiniclawMono",       "consola.ttf"),
-    "monob":   ("MiniclawMono-Bold",  "consolab.ttf"),
+    "regular": ("MiniclawSans",        "DejaVuSans.ttf"),
+    "bold":    ("MiniclawSans-Bold",   "DejaVuSans-Bold.ttf"),
+    "italic":  ("MiniclawSans-Italic", "DejaVuSans-Oblique.ttf"),
+    "mono":    ("MiniclawMono",        "DejaVuSansMono.ttf"),
+    "monob":   ("MiniclawMono-Bold",   "DejaVuSansMono-Bold.ttf"),
 }
 for _style, (name, file) in _FONT_FILES.items():
-    pdfmetrics.registerFont(TTFont(name, str(WIN_FONTS / file)))
+    pdfmetrics.registerFont(TTFont(name, str(FONTS_DIR / file)))
 
 
 def font(style: str, size_px: int) -> tuple[str, int]:
@@ -471,6 +473,7 @@ def build(c: rl_canvas.Canvas) -> None:
         ("remember",        "Append a durable note to AGENTS.md.",                True),
         ("forget",          "Remove matching lines from AGENTS.md.",              True),
         ("load_skill",      "Fetch full body of a named skill on demand.",        False),
+        ("notify_user",     "Push a Telegram message to the configured user.",    True),
         ("calendar_*",      "Create / update / delete / list events.",            True),
         ("deep_research",   "Delegate to a research subagent (subgraph).",        False),
     ]
@@ -494,7 +497,7 @@ def build(c: rl_canvas.Canvas) -> None:
         nm_w = d.text_w(name, f_name)
         d.text((nx + nm_w + 12, ty + 2), "—", f_desc, fill=SLATE_400)
         d.text((nx + nm_w + 36, ty + 2), desc, f_desc, fill=SLATE_700)
-        ty += 46
+        ty += 42
 
     cy_call = row1_y + row_h - 78
     rounded(d, [(MARGIN + 30, cy_call), (MARGIN + col_w - 30, cy_call + 60)],
@@ -811,21 +814,31 @@ def build(c: rl_canvas.Canvas) -> None:
     box_h = qs_h - (box_y - qs_y) - 24
     rounded(d, [(box_x, box_y), (box_x + box_w, box_y + box_h)],
             radius=14, fill=INDIGO_DEEP, outline=INDIGO_DEEP, width=2)
-    ccy = box_y + 14
-    lines = [
+    left_lines = [
         ("# Docker (host) — builds the image then runs main.py",                            SLATE_400),
         ("$ ./start.sh --provider anthropic --task \"summarize notes.txt\" --yes",          EMERALD_SOFT),
         ("# Bare metal — local venv, default mock provider",                                SLATE_400),
         ("$ uv run python main.py --yes",                                                   WHITE),
         ("# Resume an old session (interactive picker if no id)",                           SLATE_400),
         ("$ python main.py --resume  session-1a2b3c4d",                                     WHITE),
+    ]
+    right_lines = [
+        ("# Telegram bot frontend (single-user)",                                           SLATE_400),
+        ("$ python main.py --telegram",                                                     EMERALD_SOFT),
+        ("# Fire-and-forget push notification",                                             SLATE_400),
+        ("$ python main.py --notify \"deploy done\"",                                       EMERALD_SOFT),
         ("# Full eval suite with deterministic mocks",                                      SLATE_400),
         ("$ uv run python -m evals.run",                                                    EMERALD_SOFT),
     ]
     f_code = font("mono", 20)
-    for txt_line, col in lines:
-        d.text((box_x + 22, ccy), txt_line, f_code, fill=col)
-        ccy += 26
+    col_pitch = 24
+    col_x_left = box_x + 22
+    col_x_right = box_x + box_w // 2 + 22
+    ccy0 = box_y + 14
+    for i, (txt_line, col) in enumerate(left_lines):
+        d.text((col_x_left, ccy0 + i * col_pitch), txt_line, f_code, fill=col)
+    for i, (txt_line, col) in enumerate(right_lines):
+        d.text((col_x_right, ccy0 + i * col_pitch), txt_line, f_code, fill=col)
 
     # ============= 7. FOOTER =================================================
     foot_h = 70
