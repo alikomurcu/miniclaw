@@ -36,7 +36,12 @@ from miniclaw.sessions import (
     prune_sessions,
     vacuum,
 )
-from miniclaw.telegram_bot import TelegramConfig, run_telegram_bot
+from miniclaw.telegram_bot import (
+    TelegramConfig,
+    load_telegram_config,
+    run_telegram_bot,
+    send_notification,
+)
 from miniclaw.tools import calendar_tools
 from miniclaw.tools.registry import default_registry
 from miniclaw.trace import TraceWriter
@@ -99,19 +104,6 @@ def load_calendar_config() -> CalendarConfig:
     return CalendarConfig(**filtered)
 
 
-def load_telegram_config() -> TelegramConfig:
-    """Read [telegram] from miniclaw.toml. Returns an empty (disabled) config
-    if the section is absent or incomplete."""
-    if not (CONFIG_PATH.exists() and tomllib is not None):
-        return TelegramConfig()
-    with CONFIG_PATH.open("rb") as f:
-        section = tomllib.load(f).get("telegram") or {}
-    return TelegramConfig(
-        bot_token=str(section.get("bot_token", "")),
-        allowed_user_id=int(section.get("allowed_user_id", 0) or 0),
-    )
-
-
 def main() -> int:
     p = argparse.ArgumentParser(prog="miniclaw")
     p.add_argument("--provider", help="mock | anthropic | openai | openai_compat | gemini | google | ollama")
@@ -145,6 +137,7 @@ def main() -> int:
     )
     p.add_argument("--graph", action="store_true", help="print the Mermaid graph of the architecture and exit")
     p.add_argument("--telegram", action="store_true", help="run as a Telegram bot (see [telegram] in miniclaw.toml)")
+    p.add_argument("--notify", metavar="TEXT", help="send TEXT to allowed_user_id via Telegram and exit")
     args = p.parse_args()
 
     if args.list_sessions:
@@ -169,6 +162,9 @@ def main() -> int:
             else f"[no such session: {args.delete_session}]"
         )
         return 0 if removed else 1
+
+    if args.notify is not None:
+        return send_notification(args.notify)
 
     if args.prune_older_than is not None:
         removed = prune_sessions(args.prune_older_than)

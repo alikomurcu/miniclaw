@@ -14,11 +14,16 @@ Config:    the [telegram] section in miniclaw.toml
 from __future__ import annotations
 
 import asyncio
+import pathlib
 import sys
+import tomllib
 from dataclasses import dataclass
 
 from miniclaw.engine import Engine
 from miniclaw.sessions import delete_session
+
+
+CONFIG_PATH = pathlib.Path("miniclaw.toml")
 
 # Telegram rejects messages longer than 4096 characters.
 TELEGRAM_MAX_CHARS = 4096
@@ -43,6 +48,58 @@ def _chunk(text: str, size: int = TELEGRAM_MAX_CHARS) -> list[str]:
     if not text or not text.strip():
         return ["(empty response)"]
     return [text[i : i + size] for i in range(0, len(text), size)]
+
+
+def load_telegram_config() -> TelegramConfig:
+    """Read [telegram] from miniclaw.toml. Returns an empty (disabled) config
+    if the section is absent or incomplete."""
+    if not CONFIG_PATH.exists():
+        return TelegramConfig()
+    with CONFIG_PATH.open("rb") as f:
+        section = tomllib.load(f).get("telegram") or {}
+    return TelegramConfig(
+        bot_token=str(section.get("bot_token", "")),
+        allowed_user_id=int(section.get("allowed_user_id", 0) or 0),
+    )
+
+
+def send_notification(text: str, config: TelegramConfig | None = None) -> int:
+    """Push a one-shot message to `allowed_user_id` via the Bot API.
+
+    Independent of the long-polling bot — works whether or not the bot is
+    running. Safe to call from a worker thread (creates its own event loop
+    via asyncio.run). Returns a process exit code (0 = ok).
+    """
+    if config is None:
+        config = load_telegram_config()
+    if not config.enabled:
+        print(
+            "[telegram] missing bot_token or allowed_user_id in the "
+            "[telegram] section of miniclaw.toml",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        from telegram import Bot
+    except ImportError:
+        print(
+            "[telegram] python-telegram-bot is not installed.",
+            file=sys.stderr,
+        )
+        return 2
+
+    async def _send() -> None:
+        bot = Bot(token=config.bot_token)
+        async with bot:
+            for piece in _chunk(text):
+                await bot.send_message(chat_id=config.allowed_user_id, text=piece)
+
+    try:
+        asyncio.run(_send())
+    except Exception as e:  # noqa: BLE001
+        print(f"[telegram] send failed: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def run_telegram_bot(engine: Engine, config: TelegramConfig) -> int:
