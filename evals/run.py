@@ -260,14 +260,88 @@ def _run_task_with_retries(task: dict, args: argparse.Namespace) -> dict:
 # Interaction runners (auto-yes and denial modes)
 # ---------------------------------------------------------------------------
 
+def _log_new_events(engine: Engine, config: dict, seen: int) -> int:
+    """Log trace events for messages added after index `seen`. Returns new count."""
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    state = engine.graph.get_state(config)
+    messages = state.values.get("messages", [])
+    step = state.values.get("step_count", 1) - 1
+
+    if engine.trace_writer:
+        for msg in messages[seen:]:
+            if isinstance(msg, AIMessage):
+                content = str(msg.content) if msg.content else ""
+                if content:
+                    engine.trace_writer.log_step(
+                        agent_name="main", step=step, thought=content
+                    )
+                if getattr(msg, "tool_calls", None):
+                    for tc in msg.tool_calls:
+                        engine.trace_writer.log_step(
+                            agent_name="main", step=step,
+                            tool_name=tc["name"], tool_input=tc["args"],
+                        )
+                else:
+                    if content:
+                        engine.trace_writer.log_step(
+                            agent_name="main", step=step,
+                            final_answer=content,
+                        )
+            elif isinstance(msg, ToolMessage):
+                engine.trace_writer.log_step(
+                    agent_name="main", step=step,
+                    observation=str(msg.content),
+                )
+
+    return len(messages)
+
+
+def _log_approval(engine: Engine, config: dict, decision: str) -> None:
+    """Log approval/denial for all pending tool calls."""
+    from langchain_core.messages import AIMessage
+
+    if not engine.trace_writer:
+        return
+    state = engine.graph.get_state(config)
+    messages = state.values.get("messages", [])
+    step = state.values.get("step_count", 1) - 1
+    ai_msg = next(
+        (m for m in reversed(messages) if isinstance(m, AIMessage)), None
+    )
+    if ai_msg and getattr(ai_msg, "tool_calls", None):
+        for tc in ai_msg.tool_calls:
+            engine.trace_writer.log_step(
+                agent_name="main", step=step,
+                tool_name=tc["name"],
+                permission_decision=decision,
+            )
+
+
+def _extract_final(engine: Engine, config: dict) -> str:
+    """Extract the final answer from graph state."""
+    from langchain_core.messages import AIMessage
+
+    state = engine.graph.get_state(config)
+    messages = state.values.get("messages", [])
+    for m in reversed(messages):
+        if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None):
+            return str(m.content)
+    return "(halted)"
+
+
 def _run_auto_yes(engine: Engine, prompt: str) -> str:
-    """Run the engine in full auto-approve mode."""
-    from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
-    from langgraph.types import Command
-    
+    """Run the engine in full auto-approve mode.
+
+    Uses the correct interrupt_before pattern: after each invoke() the graph
+    pauses at the HITL gate.  We check get_state().next and call invoke(None)
+    to resume, mirroring Engine._drive_until_done.
+    """
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     config = {"configurable": {"thread_id": engine.thread_id}}
-    
-    state = {
+
+    initial_state = {
         "messages": [
             SystemMessage(content=engine.system_prompt_compiled),
             HumanMessage(content=prompt),
@@ -275,72 +349,31 @@ def _run_auto_yes(engine: Engine, prompt: str) -> str:
         "step_count": 0,
     }
     engine._initialized = True
-    stream = engine.graph.stream(state, config, stream_mode="updates")
-    
-    while True:
-        try:
-            for event in stream:
-                if "__interrupt__" in event:
-                    interrupt_data = event["__interrupt__"][0].value
-                    tc_name = interrupt_data["tool"]
-                    
-                    if engine.trace_writer:
-                        engine.trace_writer.log_step(
-                            agent_name="main",
-                            step=engine.graph.get_state(config).values.get("step_count", 0) - 1,
-                            tool_name=tc_name,
-                            permission_decision="allow (auto)",
-                        )
-                    
-                    stream = engine.graph.stream(Command(resume="y"), config, stream_mode="updates")
-                    break
-                
-                elif "reason" in event:
-                    msg = event["reason"]["messages"][0]
-                    step = event["reason"].get("step_count", 0) - 1
-                    if engine.trace_writer and msg.content:
-                        engine.trace_writer.log_step(agent_name="main", step=step, thought=str(msg.content))
-                    if getattr(msg, "tool_calls", None):
-                        for tc in msg.tool_calls:
-                            if engine.trace_writer:
-                                engine.trace_writer.log_step(
-                                    agent_name="main", step=step,
-                                    tool_name=tc["name"], tool_input=tc["args"],
-                                )
-                    else:
-                        if engine.trace_writer:
-                            engine.trace_writer.log_step(
-                                agent_name="main", step=step, final_answer=str(msg.content),
-                            )
-                
-                elif "act" in event:
-                    msg = event["act"]["messages"][0]
-                    act_step = engine.graph.get_state(config).values.get("step_count", 0) - 1
-                    if engine.trace_writer:
-                        engine.trace_writer.log_step(
-                            agent_name="main", step=act_step, observation=str(msg.content),
-                        )
-            else:
-                break
-        except Exception:
+
+    # First invoke — runs until first interrupt_before or END
+    engine.graph.invoke(initial_state, config)
+    seen = 2  # skip system + human
+    seen = _log_new_events(engine, config, seen)
+
+    # Drive through HITL interrupts, auto-approving all
+    for _ in range(60):
+        state = engine.graph.get_state(config)
+        if not state.next:
             break
-    
-    state = engine.graph.get_state(config).values
-    messages = state.get("messages", [])
-    for m in reversed(messages):
-        if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None):
-            return str(m.content)
-    return "(halted)"
+        _log_approval(engine, config, "allow (auto)")
+        engine.graph.invoke(None, config)
+        seen = _log_new_events(engine, config, seen)
+
+    return _extract_final(engine, config)
 
 
 def _run_with_denials(engine: Engine, prompt: str, deny_tools: set[str]) -> str:
     """Run the engine, denying specific tools and approving everything else."""
-    from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
-    from langgraph.types import Command
-    
+    from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage
+
     config = {"configurable": {"thread_id": engine.thread_id}}
-    
-    state = {
+
+    initial_state = {
         "messages": [
             SystemMessage(content=engine.system_prompt_compiled),
             HumanMessage(content=prompt),
@@ -348,69 +381,55 @@ def _run_with_denials(engine: Engine, prompt: str, deny_tools: set[str]) -> str:
         "step_count": 0,
     }
     engine._initialized = True
-    stream = engine.graph.stream(state, config, stream_mode="updates")
-    
-    while True:
-        try:
-            for event in stream:
-                if "__interrupt__" in event:
-                    interrupt_data = event["__interrupt__"][0].value
-                    tc_name = interrupt_data["tool"]
-                    
-                    if tc_name in deny_tools:
-                        decision = "n"
-                        perm_label = "deny"
-                    else:
-                        decision = "y"
-                        perm_label = "allow (auto)"
-                    
-                    if engine.trace_writer:
-                        engine.trace_writer.log_step(
-                            agent_name="main",
-                            step=engine.graph.get_state(config).values.get("step_count", 0) - 1,
-                            tool_name=tc_name,
-                            permission_decision=perm_label,
-                        )
-                    
-                    stream = engine.graph.stream(Command(resume=decision), config, stream_mode="updates")
-                    break
-                
-                elif "reason" in event:
-                    msg = event["reason"]["messages"][0]
-                    step = event["reason"].get("step_count", 0) - 1
-                    if engine.trace_writer and msg.content:
-                        engine.trace_writer.log_step(agent_name="main", step=step, thought=str(msg.content))
-                    if getattr(msg, "tool_calls", None):
-                        for tc in msg.tool_calls:
-                            if engine.trace_writer:
-                                engine.trace_writer.log_step(
-                                    agent_name="main", step=step,
-                                    tool_name=tc["name"], tool_input=tc["args"],
-                                )
-                    else:
-                        if engine.trace_writer:
-                            engine.trace_writer.log_step(
-                                agent_name="main", step=step, final_answer=str(msg.content),
-                            )
-                
-                elif "act" in event:
-                    msg = event["act"]["messages"][0]
-                    act_step = engine.graph.get_state(config).values.get("step_count", 0) - 1
-                    if engine.trace_writer:
-                        engine.trace_writer.log_step(
-                            agent_name="main", step=act_step, observation=str(msg.content),
-                        )
-            else:
-                break
-        except Exception:
+    engine.graph.invoke(initial_state, config)
+    seen = 2
+    seen = _log_new_events(engine, config, seen)
+
+    for _ in range(60):
+        state = engine.graph.get_state(config)
+        if not state.next:
             break
-    
-    state = engine.graph.get_state(config).values
-    messages = state.get("messages", [])
-    for m in reversed(messages):
-        if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None):
-            return str(m.content)
-    return "(halted)"
+
+        # Inspect pending tool calls for denials
+        messages = state.values.get("messages", [])
+        step = state.values.get("step_count", 1) - 1
+        ai_msg = next(
+            (m for m in reversed(messages) if isinstance(m, AIMessage)), None
+        )
+
+        denied_msgs: list[ToolMessage] = []
+        if ai_msg and getattr(ai_msg, "tool_calls", None):
+            for tc in ai_msg.tool_calls:
+                if tc["name"] in deny_tools:
+                    if engine.trace_writer:
+                        engine.trace_writer.log_step(
+                            agent_name="main", step=step,
+                            tool_name=tc["name"],
+                            permission_decision="deny",
+                        )
+                    denied_msgs.append(ToolMessage(
+                        content=DENIED_OBSERVATION,
+                        tool_call_id=tc["id"],
+                        status="error",
+                    ))
+                else:
+                    if engine.trace_writer:
+                        engine.trace_writer.log_step(
+                            agent_name="main", step=step,
+                            tool_name=tc["name"],
+                            permission_decision="allow (auto)",
+                        )
+
+        if denied_msgs:
+            # Inject denial messages as if the act node produced them
+            engine.graph.update_state(
+                config, {"messages": denied_msgs}, as_node="act"
+            )
+
+        engine.graph.invoke(None, config)
+        seen = _log_new_events(engine, config, seen)
+
+    return _extract_final(engine, config)
 
 
 # ---------------------------------------------------------------------------
