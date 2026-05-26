@@ -170,6 +170,28 @@ class V:
                         fill=1 if fill is not None else 0,
                         stroke=1 if outline is not None else 0)
 
+    def image(self, path, xy, preserve_aspect=True, mask="auto"):
+        """Draw a raster image fit inside the box xy=[(x1,y1),(x2,y2)] (poster coords)."""
+        (x1, y1), (x2, y2) = xy
+        bx = self._x(x1)
+        by = self._y(y2)
+        bw = self._s(x2 - x1)
+        bh = self._s(y2 - y1)
+        if preserve_aspect:
+            try:
+                from reportlab.lib.utils import ImageReader
+                ir = ImageReader(str(path))
+                iw, ih = ir.getSize()
+            except Exception:
+                ir, iw, ih = str(path), bw, bh
+            scale = min(bw / iw, bh / ih)
+            dw, dh = iw * scale, ih * scale
+            dx = bx + (bw - dw) / 2
+            dy = by + (bh - dh) / 2
+            self.c.drawImage(ir, dx, dy, width=dw, height=dh, mask=mask)
+        else:
+            self.c.drawImage(str(path), bx, by, width=bw, height=bh, mask=mask)
+
     def dashed_line(self, points, fill=SLATE_700, width=1, dash=(8, 4)):
         self.c.setStrokeColor(fill)
         self.c.setLineWidth(max(width * SCALE, 0.1))
@@ -534,34 +556,68 @@ def build_page1(c: rl_canvas.Canvas) -> None:
     scr_inner_h = scr_h - 130
     scr_inner_y = scr_y + 110
 
-    # CLI placeholder
+    # CLI screenshot
     cli_x = MARGIN + 36
     rounded(d, [(cli_x, scr_inner_y),
                 (cli_x + scr_inner_w, scr_inner_y + scr_inner_h)],
-            radius=14, fill=SLATE_100, outline=SLATE_300, width=2)
+            radius=14, fill=SLATE_100, outline=INDIGO_SOFT, width=2)
     f_ph = font("bold", 28)
-    lbl = "Developer CLI"
-    lw = d.text_w(lbl, f_ph)
-    d.text((cli_x + (scr_inner_w - lw) // 2, scr_inner_y + scr_inner_h // 2 - 30),
-           lbl, f_ph, fill=SLATE_400)
     f_sub = font("italic", 22)
     sub = "[ paste screenshot here ]"
-    sw = d.text_w(sub, f_sub)
-    d.text((cli_x + (scr_inner_w - sw) // 2, scr_inner_y + scr_inner_h // 2 + 10),
-           sub, f_sub, fill=SLATE_300)
 
-    # Telegram placeholder
+    cli_img_path = Path(__file__).parent / "img" / "repl.png"
+    cap_h = 36
+    if cli_img_path.exists():
+        pad = 14
+        d.image(cli_img_path,
+                [(cli_x + pad, scr_inner_y + pad),
+                 (cli_x + scr_inner_w - pad,
+                  scr_inner_y + scr_inner_h - cap_h)])
+        lbl = "Developer CLI"
+        lw = d.text_w(lbl, f_ph)
+        d.text((cli_x + (scr_inner_w - lw) // 2,
+                scr_inner_y + scr_inner_h - cap_h + 4),
+               lbl, f_ph, fill=INDIGO)
+    else:
+        lbl = "Developer CLI"
+        lw = d.text_w(lbl, f_ph)
+        d.text((cli_x + (scr_inner_w - lw) // 2,
+                scr_inner_y + scr_inner_h // 2 - 30),
+               lbl, f_ph, fill=SLATE_400)
+        sw = d.text_w(sub, f_sub)
+        d.text((cli_x + (scr_inner_w - sw) // 2,
+                scr_inner_y + scr_inner_h // 2 + 10),
+               sub, f_sub, fill=SLATE_300)
+
+    # Telegram screenshot
     tg_x = cli_x + scr_inner_w + scr_gap
     rounded(d, [(tg_x, scr_inner_y),
                 (tg_x + scr_inner_w, scr_inner_y + scr_inner_h)],
             radius=14, fill=SLATE_100, outline=EMERALD, width=2)
-    lbl2 = "Telegram Bot"
-    lw2 = d.text_w(lbl2, f_ph)
-    d.text((tg_x + (scr_inner_w - lw2) // 2, scr_inner_y + scr_inner_h // 2 - 30),
-           lbl2, f_ph, fill=SLATE_400)
-    sw2 = d.text_w(sub, f_sub)
-    d.text((tg_x + (scr_inner_w - sw2) // 2, scr_inner_y + scr_inner_h // 2 + 10),
-           sub, f_sub, fill=SLATE_300)
+
+    tg_img_path = Path(__file__).parent / "img" / "telegram-bot.png"
+    cap_h = 36
+    if tg_img_path.exists():
+        pad = 14
+        d.image(tg_img_path,
+                [(tg_x + pad, scr_inner_y + pad),
+                 (tg_x + scr_inner_w - pad,
+                  scr_inner_y + scr_inner_h - cap_h)])
+        lbl2 = "Telegram Bot"
+        lw2 = d.text_w(lbl2, f_ph)
+        d.text((tg_x + (scr_inner_w - lw2) // 2,
+                scr_inner_y + scr_inner_h - cap_h + 4),
+               lbl2, f_ph, fill=EMERALD)
+    else:
+        lbl2 = "Telegram Bot"
+        lw2 = d.text_w(lbl2, f_ph)
+        d.text((tg_x + (scr_inner_w - lw2) // 2,
+                scr_inner_y + scr_inner_h // 2 - 30),
+               lbl2, f_ph, fill=SLATE_400)
+        sw2 = d.text_w(sub, f_sub)
+        d.text((tg_x + (scr_inner_w - sw2) // 2,
+                scr_inner_y + scr_inner_h // 2 + 10),
+               sub, f_sub, fill=SLATE_300)
 
     draw_footer(d)
 
