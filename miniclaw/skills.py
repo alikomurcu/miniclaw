@@ -1,6 +1,6 @@
 """Progressive-disclosure skill discovery.
 
-Skills live in `.claude/skills/*.md`. The system prompt only carries the
+Skills live in `.miniclaw/skills/*.md`. The system prompt only carries the
 short name + description for each one; the body is fetched on demand by
 the model via the `load_skill` tool. Same model Claude Code itself uses:
 keeps the always-on prompt small and lets the agent pull in detail when
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-DEFAULT_SKILLS_DIR = Path(".claude/skills")
+DEFAULT_SKILLS_DIR = Path(".miniclaw/skills")
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 _HEADING_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
