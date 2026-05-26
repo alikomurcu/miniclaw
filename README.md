@@ -12,7 +12,7 @@ It is built to clearly distinguish between an agent's **Hands** (executable Tool
 - **Native LangGraph HITL**: Implements a robust "Human-in-the-Loop" architecture using LangGraph breakpoints (`interrupt_before`). The agent natively pauses for tool approval.
 - **Tools vs. Skills**:
   - **Tools**: Executable Python functions decorated with `@tool` (e.g., `read_file`, `run_shell`, `internet_search`).
-  - **Skills**: Domain-specific SOP playbooks stored as Markdown files in `.claude/skills/` that are automatically injected into the system prompt.
+  - **Skills**: Domain-specific SOP playbooks stored as Markdown files in `.miniclaw/skills/` that are automatically injected into the system prompt.
 - **Thought Scratchpad**: Includes a `think` tool that allows models to "talk to themselves" and perform complex multi-step planning before taking action.
 - **Fast Development**: Fully optimized for use with `uv`.
 
@@ -107,7 +107,7 @@ Then open your bot in Telegram and send `/start`. Commands:
 - `miniclaw/tools/registry.py`: Definition of native `@tool` functions.
 - `miniclaw/llm.py`: Provider-agnostic LLM factory.
 - `miniclaw/telegram_bot.py`: Telegram bot frontend.
-- `.claude/skills/`: Markdown playbooks (Skills) that give the agent domain expertise.
+- `.miniclaw/skills/`: Markdown playbooks (Skills) that give the agent domain expertise.
 - `main.py`: CLI entrypoint.
 - `evals/`: Automated test suite and deterministic mocks.
 
