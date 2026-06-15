@@ -37,6 +37,79 @@ uv pip install -e ".[ollama]"  # For Local Ollama
 
 ---
 
+## 🐳 Containerized Usage
+
+The whole agent runs in Docker — no local Python install required. One command
+builds the image and drops you into an interactive agent session in *your*
+terminal. Orchestration flags layer on optional services; any other arguments
+are forwarded straight to `main.py`.
+
+```bash
+# 1. Set your API keys
+cp .env.example .env
+# edit .env
+
+# 2. Interactive agent (default)
+./start.sh                                          # bash / Git Bash
+start.bat                                           # Windows
+./start.sh --provider anthropic --model claude-opus-4-7
+
+# 3. Orchestration flags (combine freely, in any order)
+./start.sh -telegram                                # also run the Telegram bot daemon
+./start.sh -localCalendar                           # also run a local CalDAV calendar, auto-wired
+./start.sh -ollama --model llama3.1                 # also attach a local Ollama LLM, auto-wired
+./start.sh -giveAccess "/path/to/dir"               # mount that host folder at /workspace (read-write)
+./start.sh -ollama -localCalendar --model llama3.1  # fully local: LLM + calendar, no API keys
+```
+
+- **`-telegram`** builds and starts the `telegram-bot` service in the background.
+  Configure it with `TELEGRAM_BOT_TOKEN` + `TELEGRAM_ALLOWED_USER_ID` (env / `.env`)
+  or a `[telegram]` section in `miniclaw.toml`.
+- **`-localCalendar`** builds a self-contained Radicale CalDAV image (with a
+  ready-to-use `personal` calendar baked in), starts it, and points the agent at
+  `http://radicale:5232/` as user `miniclaw` — no `miniclaw.toml` edits needed. The
+  `calendar_*` tools work out of the box.
+- **`-ollama`** wires the agent to a local Ollama LLM. If an Ollama is **already
+  running on your host** (`localhost:11434`), it reuses that one over the Docker
+  Desktop gateway (`host.docker.internal:11434`) and its already-pulled models;
+  otherwise it starts the bundled `ollama` compose service and pulls the model named
+  by `--model` / `MINICLAW_MODEL`. Either way it sets `MINICLAW_PROVIDER=ollama` and
+  `MINICLAW_BASE_URL`, so the agent reaches the server instead of falling back to the
+  container's own `localhost:11434` (the cause of `[Errno 111] Connection refused`).
+  An explicit `--provider` / `--base-url` always wins. Use a tool-calling-capable
+  model (e.g. `llama3.1`, `qwen2.5`) so the agent can actually invoke its tools.
+- **`-giveAccess "Dir"`** bind-mounts the folder read-write at `/workspace` inside
+  the container, so the agent can read and edit files there via its `read_file` /
+  `run_shell` tools.
+
+The `-telegram` / `-localCalendar` / `-ollama` services keep running after you exit
+the agent. Stop everything with `docker compose -f agent-env/compose.yaml down`.
+
+<details>
+<summary>Advanced: drive compose directly</summary>
+
+```bash
+# Local Ollama LLM, by hand (the manual equivalent of `-ollama`).
+# agent reaches the compose service at http://ollama:11434
+docker compose -f agent-env/compose.yaml --profile ollama up -d ollama
+docker compose -f agent-env/compose.yaml --profile ollama exec ollama ollama pull llama3.1
+MINICLAW_PROVIDER=ollama MINICLAW_MODEL=llama3.1 MINICLAW_BASE_URL=http://ollama:11434 \
+  ./start.sh --task "hello" --yes
+
+# Long-running Telegram bot (equivalent to -telegram)
+docker compose -f agent-env/compose.yaml --profile telegram up -d telegram-bot
+docker compose -f agent-env/compose.yaml logs -f telegram-bot
+
+# Production-shaped image (source baked in, no host coupling)
+docker compose -f agent-env/compose.yaml --profile prod build agent-prod
+```
+</details>
+
+Profiles compose freely. Sessions, traces and subagent workspaces live in named
+Docker volumes, so they survive `down`/`up` cycles.
+
+---
+
 ## 🔑 API Keys
 
 Depending on the provider you choose, you will need to set the corresponding environment variable:

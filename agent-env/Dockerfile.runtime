@@ -1,26 +1,32 @@
-FROM python:3.12-slim
+# syntax=docker/dockerfile:1.7
+
+# =============================================================================
+# Stage 1 — base: OS packages, non-root user, Python env basics.
+#   Shared by every downstream stage so user/UID and core tools are identical.
+# =============================================================================
+FROM python:3.12-slim AS base
 
 ARG AGENT_UID=10001
 ARG AGENT_GID=10001
 
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN set -eux; \
     groupadd --system --gid "${AGENT_GID}" myagent; \
-    useradd \
-      --system \
-      --uid "${AGENT_UID}" \
-      --gid "${AGENT_GID}" \
-      --home-dir /home/myagent \
-      --create-home \
-      --shell /bin/bash \
-      myagent; \
+    useradd --system \
+            --uid "${AGENT_UID}" \
+            --gid "${AGENT_GID}" \
+            --home-dir /home/myagent \
+            --create-home \
+            --shell /bin/bash \
+            myagent; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates \
       tini \
-      bubblewrap \
       git \
     ; \
     rm -rf /var/lib/apt/lists/*; \
@@ -32,16 +38,46 @@ RUN set -eux; \
       /etc/myagent; \
     chown -R myagent:myagent /srv/myagent /home/myagent
 
+# =============================================================================
+# Stage 2 — deps: install Python dependencies via uv from the pinned lockfile.
+#   requirements.txt is regenerated from pyproject.toml[all] so every provider
+#   (anthropic, openai, gemini, google, ollama) and every calendar backend
+#   is available out of the box.
+# =============================================================================
+FROM base AS deps
+
+COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /uvx /usr/local/bin/
+
+COPY requirements.txt /tmp/requirements.txt
+RUN uv pip install --system --no-cache -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+
+# =============================================================================
+# Stage 3 — dev (default target): source is bind-mounted at runtime.
+#   `docker compose run --rm agent ...` lands here. Edits on the host take
+#   effect without rebuilding the image.
+# =============================================================================
+FROM deps AS dev
+
 USER myagent:myagent
 WORKDIR /srv/myagent/main
 
 ENV HOME=/home/myagent
-ENV PATH="/home/myagent/.local/bin:${PATH}"
 
-# Install runtime deps into the user site-packages. Source is bind-mounted
-# at runtime so edits take effect without a rebuild.
-COPY --chown=myagent:myagent requirements.txt /tmp/requirements.txt
-RUN pip install --user --no-cache-dir -r /tmp/requirements.txt \
- && rm /tmp/requirements.txt
+ENTRYPOINT ["/usr/bin/tini", "--", "python", "main.py"]
+
+# =============================================================================
+# Stage 4 — prod: source is baked into the image; no host coupling.
+#   Use this target when shipping the agent as an immutable artifact.
+#   Relies on .dockerignore to keep the build context small.
+# =============================================================================
+FROM deps AS prod
+
+COPY --chown=myagent:myagent . /srv/myagent/main
+
+USER myagent:myagent
+WORKDIR /srv/myagent/main
+
+ENV HOME=/home/myagent
 
 ENTRYPOINT ["/usr/bin/tini", "--", "python", "main.py"]

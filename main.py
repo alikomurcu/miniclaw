@@ -92,16 +92,35 @@ def load_config(cli_args: argparse.Namespace) -> LLMConfig:
 
 
 def load_calendar_config() -> CalendarConfig:
-    """Read [calendar] from miniclaw.toml; defaults to the in-memory test backend."""
-    if not (CONFIG_PATH.exists() and tomllib is not None):
-        return CalendarConfig()
-    with CONFIG_PATH.open("rb") as f:
-        section = tomllib.load(f).get("calendar") or {}
-    if not section:
-        return CalendarConfig()
+    """[calendar] config: env > miniclaw.toml > defaults (in-memory test backend).
+
+    The MINICLAW_CALENDAR_* env overrides mirror the LLM MINICLAW_* pattern so the
+    Docker start scripts can wire a calendar backend without editing miniclaw.toml.
+    """
+    section: dict = {}
+    if CONFIG_PATH.exists() and tomllib is not None:
+        with CONFIG_PATH.open("rb") as f:
+            section = tomllib.load(f).get("calendar") or {}
+
+    env_overrides = {
+        "provider": os.environ.get("MINICLAW_CALENDAR_PROVIDER"),
+        "caldav_url": os.environ.get("MINICLAW_CALENDAR_URL"),
+        "username": os.environ.get("MINICLAW_CALENDAR_USERNAME"),
+        "calendar_id": os.environ.get("MINICLAW_CALENDAR_ID"),
+        "timezone": os.environ.get("MINICLAW_CALENDAR_TIMEZONE"),
+    }
+    merged = dict(section)
+    merged.update({k: v for k, v in env_overrides.items() if v})
+
+    # The CalDAV backend reads its password from the env var named by api_key_env.
+    # Default it to CALENDAR_SECRET (already forwarded by compose) so -localCalendar
+    # connects with no extra config.
+    if str(merged.get("provider", "")).lower() == "caldav" and not merged.get("api_key_env"):
+        merged["api_key_env"] = "CALENDAR_SECRET"
+
     known = {f for f in CalendarConfig.__dataclass_fields__}  # type: ignore[attr-defined]
-    filtered = {k: v for k, v in section.items() if k in known}
-    return CalendarConfig(**filtered)
+    filtered = {k: v for k, v in merged.items() if k in known}
+    return CalendarConfig(**filtered) if filtered else CalendarConfig()
 
 
 def main() -> int:
@@ -188,6 +207,10 @@ def main() -> int:
     cal_cfg = load_calendar_config()
     calendar_tools.configure(lambda: make_calendar_backend(cal_cfg))
     print(f"[miniclaw] calendar={cal_cfg.provider}")
+
+    workspace = os.environ.get("MINICLAW_WORKSPACE")
+    if workspace:
+        print(f"[miniclaw] workspace mounted at {workspace} (read-write)")
 
     checkpointer = open_checkpointer()
     engine = Engine(llm=llm, checkpointer=checkpointer)

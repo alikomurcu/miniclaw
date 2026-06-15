@@ -1,6 +1,47 @@
 name: langgraph-agent-env
 
+# -----------------------------------------------------------------------------
+# Service map
+#
+#   default profile        prepare-host, setup-volumes, agent (interactive CLI)
+#   --profile prod          agent-prod (source baked into the image)
+#   --profile telegram      telegram-bot (long-running, auto-restart)
+#   --profile ollama        ollama (local LLM server, reachable at ollama:11434)
+#   --profile caldav        radicale (local CalDAV server at radicale:5232)
+#
+# Profiles compose — e.g. `--profile telegram --profile ollama` brings both up.
+# -----------------------------------------------------------------------------
+
+# Shared environment, anchored so agent / agent-prod / telegram-bot stay in sync.
+# `x-` top-level keys are ignored by Compose; ${VAR:-} is interpolated per service.
+x-agent-environment: &agent-environment
+  # Provider credentials — forwarded from the host shell / .env.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+  TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+  CALENDAR_SECRET: ${CALENDAR_SECRET:-}
+  # Agent runtime overrides (CLI flags still win).
+  MINICLAW_PROVIDER: ${MINICLAW_PROVIDER:-}
+  MINICLAW_MODEL: ${MINICLAW_MODEL:-}
+  MINICLAW_BASE_URL: ${MINICLAW_BASE_URL:-}
+  # Calendar wiring — set by start.sh / start.bat -localCalendar.
+  MINICLAW_CALENDAR_PROVIDER: ${MINICLAW_CALENDAR_PROVIDER:-}
+  MINICLAW_CALENDAR_URL: ${MINICLAW_CALENDAR_URL:-}
+  MINICLAW_CALENDAR_USERNAME: ${MINICLAW_CALENDAR_USERNAME:-}
+  MINICLAW_CALENDAR_ID: ${MINICLAW_CALENDAR_ID:-}
+  MINICLAW_CALENDAR_TIMEZONE: ${MINICLAW_CALENDAR_TIMEZONE:-}
+  # Host folder mounted by -giveAccess (informational; the bind mount does the work).
+  MINICLAW_WORKSPACE: ${MINICLAW_WORKSPACE:-}
+  # Telegram bot credentials — set by -telegram, or via .env / miniclaw.toml.
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+  TELEGRAM_ALLOWED_USER_ID: ${TELEGRAM_ALLOWED_USER_ID:-}
+
 services:
+  # ---------------------------------------------------------------------------
+  # Init: write the global settings file the agent reads at startup.
+  # ---------------------------------------------------------------------------
   prepare-host:
     image: alpine:latest
     user: "0:0"
@@ -37,6 +78,9 @@ services:
 
     restart: "no"
 
+  # ---------------------------------------------------------------------------
+  # Init: make sure the named volumes are owned by the agent uid.
+  # ---------------------------------------------------------------------------
   setup-volumes:
     image: alpine:latest
     user: "0:0"
@@ -66,26 +110,22 @@ services:
       - agent_logs:/volumes/logs
     restart: "no"
 
+  # ---------------------------------------------------------------------------
+  # Interactive CLI agent (default).
+  #   Source is bind-mounted from the host so edits are immediate.
+  # ---------------------------------------------------------------------------
   agent:
     build:
       context: ..
       dockerfile: agent-env/Dockerfile.runtime
-    image: langgraph-agent-env/miniclaw:latest
+      target: dev
+    image: langgraph-agent-env/miniclaw:dev
     depends_on:
       prepare-host:
         condition: service_completed_successfully
       setup-volumes:
         condition: service_completed_successfully
-    environment:
-      # Provider credentials — forwarded from the host shell / .env.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
-      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
-      # Agent runtime overrides (CLI flags still win).
-      MINICLAW_PROVIDER: ${MINICLAW_PROVIDER:-}
-      MINICLAW_MODEL: ${MINICLAW_MODEL:-}
-      MINICLAW_BASE_URL: ${MINICLAW_BASE_URL:-}
+    environment: *agent-environment
     volumes:
       # Project source — read/write so tools can edit files on the host.
       - type: bind
@@ -103,7 +143,100 @@ services:
     stdin_open: true
     tty: true
 
+  # ---------------------------------------------------------------------------
+  # Production-shaped image with source baked in.
+  #   `docker compose --profile prod build agent-prod` produces an immutable
+  #   image suitable for tagging and pushing to a registry.
+  # ---------------------------------------------------------------------------
+  agent-prod:
+    profiles: ["prod"]
+    build:
+      context: ..
+      dockerfile: agent-env/Dockerfile.runtime
+      target: prod
+    image: langgraph-agent-env/miniclaw:prod
+    depends_on:
+      prepare-host:
+        condition: service_completed_successfully
+      setup-volumes:
+        condition: service_completed_successfully
+    environment: *agent-environment
+    volumes:
+      - type: bind
+        source: ./config
+        target: /etc/myagent
+        read_only: true
+      - main_state:/home/myagent/.miniclaw
+      - subagent_workspaces:/srv/myagent/subagents
+      - agent_logs:/srv/myagent/logs
+    stdin_open: true
+    tty: true
+
+  # ---------------------------------------------------------------------------
+  # Telegram bot — long-running daemon that talks to the same engine.
+  #   `docker compose --profile telegram up -d telegram-bot`
+  # ---------------------------------------------------------------------------
+  telegram-bot:
+    profiles: ["telegram"]
+    build:
+      context: ..
+      dockerfile: agent-env/Dockerfile.runtime
+      target: dev
+    image: langgraph-agent-env/miniclaw:dev
+    command: ["--telegram"]
+    depends_on:
+      prepare-host:
+        condition: service_completed_successfully
+      setup-volumes:
+        condition: service_completed_successfully
+    environment: *agent-environment
+    volumes:
+      - type: bind
+        source: ..
+        target: /srv/myagent/main
+      - type: bind
+        source: ./config
+        target: /etc/myagent
+        read_only: true
+      - main_state:/home/myagent/.miniclaw
+      - subagent_workspaces:/srv/myagent/subagents
+      - agent_logs:/srv/myagent/logs
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Local Ollama server. Reach it from `agent` at http://ollama:11434.
+  #   `docker compose --profile ollama up -d ollama`
+  #   `docker compose --profile ollama exec ollama ollama pull llama3.1`
+  # ---------------------------------------------------------------------------
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      # Expose to the host as well, for `ollama` CLI / Open WebUI from outside.
+      - "127.0.0.1:11434:11434"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Local Radicale CalDAV server. Reach it from `agent` at http://radicale:5232.
+  #   `docker compose --profile caldav up -d radicale`
+  # ---------------------------------------------------------------------------
+  radicale:
+    profiles: ["caldav"]
+    build:
+      context: ..
+      dockerfile: agent-env/Dockerfile.radicale
+    image: langgraph-agent-env/radicale:local
+    volumes:
+      - radicale_data:/data
+    ports:
+      - "127.0.0.1:5232:5232"
+    restart: unless-stopped
+
 volumes:
   main_state:
   subagent_workspaces:
   agent_logs:
+  ollama_models:
+  radicale_data:

@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1.7
+# =============================================================================
+# Self-contained CalDAV server with a ready-to-use "personal" calendar baked in.
+# Backs the `radicale` compose service (start.sh / start.bat -localCalendar).
+#
+# The agent reaches it at http://radicale:5232/ and authenticates as user
+# "miniclaw" with any password (auth type = none — see agent-env/radicale/config).
+# =============================================================================
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir radicale
+
+# Server config: anonymous auth + filesystem storage at /data/collection-root.
+COPY agent-env/radicale/config /etc/radicale/config
+
+# Pre-seeded collection: /data/collection-root/miniclaw/personal is a VCALENDAR,
+# so discovery succeeds out of the box (no "no calendars found" error).
+# The named `radicale_data` volume is empty on first run, so Docker copies this
+# baked content into it; later runs keep whatever the agent has written.
+COPY agent-env/radicale/collections /data/collection-root
+
+EXPOSE 5232
+CMD ["radicale", "--config", "/etc/radicale/config"]

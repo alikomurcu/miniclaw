@@ -1,0 +1,48 @@
+# VCS
+.git
+.gitignore
+.gitattributes
+
+# Local virtualenvs
+.venv
+venv
+
+# Python caches and build artifacts
+__pycache__
+**/__pycache__
+*.py[cod]
+*.egg-info
+**/*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# IDE / OS noise
+.vs
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Claude Code local-only state (skills are still copied — see below)
+.claude/settings.local.json
+
+# Local secrets and user config — must never enter the image
+.env
+.env.*
+!.env.example
+miniclaw.toml
+
+# Runtime outputs
+traces
+radicale-data
+
+# Generated artifacts (the prod image doesn't need these)
+docs/poster.pdf
+docs/poster_preview.png
+
+# Lock files we don't need at build time
+uv.lock
+
+# Plans / scratch directories
+plans

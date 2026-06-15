@@ -14,6 +14,7 @@ Config:    the [telegram] section in miniclaw.toml
 from __future__ import annotations
 
 import asyncio
+import os
 import pathlib
 import sys
 import tomllib
@@ -51,15 +52,20 @@ def _chunk(text: str, size: int = TELEGRAM_MAX_CHARS) -> list[str]:
 
 
 def load_telegram_config() -> TelegramConfig:
-    """Read [telegram] from miniclaw.toml. Returns an empty (disabled) config
-    if the section is absent or incomplete."""
-    if not CONFIG_PATH.exists():
-        return TelegramConfig()
-    with CONFIG_PATH.open("rb") as f:
-        section = tomllib.load(f).get("telegram") or {}
+    """[telegram] config: env > miniclaw.toml. Returns an empty (disabled) config
+    if neither source supplies bot_token + allowed_user_id.
+
+    TELEGRAM_BOT_TOKEN / TELEGRAM_ALLOWED_USER_ID let the Docker start scripts run
+    the bot without a miniclaw.toml (which is excluded from the prod image)."""
+    section: dict = {}
+    if CONFIG_PATH.exists():
+        with CONFIG_PATH.open("rb") as f:
+            section = tomllib.load(f).get("telegram") or {}
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN") or str(section.get("bot_token", ""))
+    allowed = os.environ.get("TELEGRAM_ALLOWED_USER_ID") or section.get("allowed_user_id", 0)
     return TelegramConfig(
-        bot_token=str(section.get("bot_token", "")),
-        allowed_user_id=int(section.get("allowed_user_id", 0) or 0),
+        bot_token=bot_token,
+        allowed_user_id=int(allowed or 0),
     )
 
 

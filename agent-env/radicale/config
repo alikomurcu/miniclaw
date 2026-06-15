@@ -1,0 +1,17 @@
+# Radicale config for the bundled local CalDAV calendar (test/dev only).
+#
+# auth type = none accepts any credentials and trusts the supplied username as
+# the principal, so the agent connecting as "miniclaw" lands on /miniclaw/ with
+# no password coordination needed. Do NOT expose this server to the internet.
+
+[server]
+hosts = 0.0.0.0:5232
+
+[auth]
+type = none
+
+[storage]
+type = multifilesystem
+# Radicale stores collections under <filesystem_folder>/collection-root/, so the
+# baked calendar at /data/collection-root/miniclaw/personal is the real root.
+filesystem_folder = /data
