@@ -161,8 +161,18 @@ def run_telegram_bot(engine: Engine, config: TelegramConfig) -> int:
         if not text:
             return
 
+        async def _keep_typing() -> None:
+            # Telegram's typing indicator lasts ~5s; refresh it so the user sees
+            # "typing…" for the whole turn instead of dead silence.
+            while True:
+                try:
+                    await update.message.chat.send_action(ChatAction.TYPING)
+                except Exception:  # noqa: BLE001 — typing indicator is best-effort
+                    pass
+                await asyncio.sleep(4)
+
         async with turn_lock:
-            await update.message.chat.send_action(ChatAction.TYPING)
+            typing_task = asyncio.create_task(_keep_typing())
             try:
                 # engine.chat() is synchronous and slow — offload it so the
                 # bot's event loop stays responsive.
@@ -170,14 +180,32 @@ def run_telegram_bot(engine: Engine, config: TelegramConfig) -> int:
             except Exception as e:  # noqa: BLE001 — surface any failure to the user
                 await update.message.reply_text(f"[error] {e}")
                 return
+            finally:
+                typing_task.cancel()
 
         for piece in _chunk(result.final_answer):
             await update.message.reply_text(piece)
 
-    app = Application.builder().token(config.bot_token).build()
+    async def on_error(_update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        # Network blips reaching api.telegram.org (TimedOut/NetworkError) are
+        # transient — log and keep polling instead of crashing the handler.
+        print(f"[telegram] update error: {ctx.error}", file=sys.stderr)
+
+    # Generous HTTP timeouts so a slow round-trip to Telegram doesn't raise
+    # TimedOut on every message.
+    app = (
+        Application.builder()
+        .token(config.bot_token)
+        .connect_timeout(30.0)
+        .read_timeout(30.0)
+        .write_timeout(30.0)
+        .pool_timeout(30.0)
+        .build()
+    )
     app.add_handler(CommandHandler("start", on_start))
     app.add_handler(CommandHandler("new", on_new))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+    app.add_error_handler(on_error)
 
     print(f"[telegram] bot online — single user {config.allowed_user_id}, thread {THREAD_ID}")
     app.run_polling()

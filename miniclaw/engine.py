@@ -6,6 +6,7 @@ The per-step trace is derived from messages on demand — see
 """
 
 from dataclasses import dataclass, field
+import datetime
 import json
 import pathlib
 import sys
@@ -135,6 +136,17 @@ class Engine:
 
     def _build_system_content(self) -> str:
         content = self.system_prompt
+        try:
+            now = datetime.datetime.now()
+            content += (
+                "\n\n--- Current date and time ---\n"
+                f"Today is {now.strftime('%A, %B %d, %Y')} "
+                f"({now.strftime('%Y-%m-%d %H:%M')}). "
+                "Use this as the reference point whenever the user asks about "
+                "relative dates like 'today', 'this week', or 'tomorrow'."
+            )
+        except Exception:
+            pass
         agents_md = long_term.load()
         if agents_md.strip():
             content += (
@@ -219,11 +231,14 @@ class Engine:
     def route_after_reason(self, state: AgentState) -> str:
         last_message = state["messages"][-1]
 
-        if getattr(last_message, "tool_calls", None):
-            return "act"
-
+        # Enforce the step ceiling first — otherwise a model that keeps emitting
+        # tool calls (e.g. re-querying the calendar) never reaches END and the
+        # driver loop spins forever.
         if state.get("step_count", 0) >= self.max_steps:
             return END
+
+        if getattr(last_message, "tool_calls", None):
+            return "act"
 
         return END
 
